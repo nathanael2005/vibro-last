@@ -413,7 +413,7 @@ object MarketplaceRepository {
                         lastMessageAt = java.time.Instant.now().toString()
                     )
                 )
-            }.first()
+            }.firstOrNull() ?: throw Exception("Could not create conversation.")
 
             val convId = conv.id ?: throw Exception("Conversation ID missing")
             val msgRows = NetworkManager.withAuthenticatedRetry {

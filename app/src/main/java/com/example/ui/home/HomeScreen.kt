@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -67,7 +68,6 @@ fun HomeScreenContent(
 ) {
     val coroutineScope = rememberCoroutineScope()
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
-    var selectedSort by remember { mutableStateOf("Featured") }
     var showConnectionDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showCitySelectorHome by remember { mutableStateOf(false) }
@@ -92,21 +92,15 @@ fun HomeScreenContent(
         selectedCityHomeFilter = "Ethiopia (All)"
     }
 
-    val filteredProducts = remember(products, selectedCategoryId, selectedCityHomeFilter, selectedSort) {
-        val base = products.filter { product ->
+    val filteredProducts = remember(products, selectedCategoryId, selectedCityHomeFilter) {
+        products.filter { product ->
             val isVisiblePublic = product.status.equals("active", ignoreCase = true) || product.sellerName == "You"
             val matchesCategory = selectedCategoryId == null ||
                 product.categoryId == selectedCategoryId ||
                 product.parentCategoryId == selectedCategoryId
             val matchesCity = if (selectedCityHomeFilter == "Ethiopia (All)") true else product.location.contains(selectedCityHomeFilter, ignoreCase = true)
             isVisiblePublic && matchesCategory && matchesCity
-        }
-        when (selectedSort) {
-            "Newest" -> base.sortedByDescending { it.createdAt }
-            "Price: Low" -> base.sortedBy { it.numericPrice ?: com.example.model.parseNumericPrice(it.price) }
-            "Price: High" -> base.sortedByDescending { it.numericPrice ?: com.example.model.parseNumericPrice(it.price) }
-            else -> base.sortedWith(compareByDescending<Product> { it.boostLevel }.thenByDescending { it.createdAt })
-        }
+        }.sortedWith(compareByDescending<Product> { it.boostLevel }.thenByDescending { it.createdAt })
     }
 
     val filteredCities = remember(citySearchQuery) {
@@ -116,7 +110,6 @@ fun HomeScreenContent(
 
     val bannerPagerState = rememberPagerState(pageCount = { 2 })
 
-    var isTopBarVisible by remember { mutableStateOf(true) }
     val gridState = rememberLazyStaggeredGridState()
     val listState = rememberLazyListState()
 
@@ -130,51 +123,20 @@ fun HomeScreenContent(
         }
     }
 
-    LaunchedEffect(isAtTop) {
-        if (isAtTop) {
-            isTopBarVisible = true
-        }
-    }
-
-    val nestedScrollConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val delta = available.y
-                if (delta < -12f && isTopBarVisible) {
-                    isTopBarVisible = false
-                } else if (delta > 12f && !isTopBarVisible) {
-                    isTopBarVisible = true
-                }
-                return Offset.Zero
-            }
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .nestedScroll(nestedScrollConnection)
         ) {
-        // --- Collapsible Top Header (Top App Bar, Search Bar, Banner, Category Icons) ---
-        AnimatedVisibility(
-            visible = isTopBarVisible,
-            enter = slideInVertically(initialOffsetY = { -it }) + expandVertically(),
-            exit = slideOutVertically(targetOffsetY = { -it }) + shrinkVertically()
+        // --- Pinned Compact Top Header (Top App Bar + Search Bar) ---
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            shadowElevation = 4.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 4.dp
-                ) {
-                    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
                         // Header Row: App Title + Location Selector + Action Badges
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -346,167 +308,6 @@ fun HomeScreenContent(
                     }
                 }
 
-                // Promotional Banner Carousel
-                Box(modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) {
-                    HorizontalPager(
-                        state = bannerPagerState,
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        pageSpacing = 12.dp,
-                        modifier = Modifier.fillMaxWidth().height(115.dp)
-                    ) { page ->
-                        if (page == 0) {
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = RoundedCornerShape(4.dp)
-                                        ) {
-                                            Text(
-                                                "QUICK SELL",
-                                                color = Color.White,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            "Turn items into cash today",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        Text(
-                                            "Post an ad for free in under 60 seconds",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                        )
-                                    }
-                                    Icon(
-                                        Icons.Default.Sell,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(44.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            shape = RoundedCornerShape(4.dp)
-                                        ) {
-                                            Text(
-                                                "VERIFIED DEALS",
-                                                color = Color.White,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            "Trusted Local Sellers",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Text(
-                                            "Chat directly & negotiate best prices",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                                        )
-                                    }
-                                    Icon(
-                                        Icons.Default.VerifiedUser,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(44.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Categories Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Categories",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (selectedCategoryId != null) {
-                        Text(
-                            text = "Clear Category",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { selectedCategoryId = null }
-                        )
-                    }
-                }
-
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item {
-                        CategoryChip(
-                            name = "All Items",
-                            icon = Icons.Default.GridView,
-                            isSelected = selectedCategoryId == null,
-                            bgColor = MaterialTheme.colorScheme.surfaceVariant,
-                            iconColor = MaterialTheme.colorScheme.primary,
-                            onClick = { selectedCategoryId = null }
-                        )
-                    }
-
-                    items(topCategories) { cat ->
-                        CategoryChip(
-                            name = cat.name,
-                            icon = cat.icon,
-                            isSelected = selectedCategoryId == cat.id,
-                            bgColor = cat.bgColor,
-                            iconColor = cat.iconColor,
-                            onClick = { selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id }
-                        )
-                    }
-                }
-            }
-        }
-
         // --- Main Feed Scrollable Area ---
         Column(modifier = Modifier.weight(1f)) {
             if (isSyncing) {
@@ -534,96 +335,246 @@ fun HomeScreenContent(
                     }
                 }
             }
-            // Quick Sort Pills
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(listOf("Featured", "Newest", "Price: Low", "Price: High")) { sortOption ->
-                    FilterChip(
-                        selected = selectedSort == sortOption,
-                        onClick = { selectedSort = sortOption },
-                        label = { Text(sortOption, fontSize = 11.sp) },
-                        modifier = Modifier.height(30.dp)
-                    )
-                }
-            }
-            // Section Header: Feed Title + Item Count + Layout Switcher
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (selectedCategoryId != null) "Search Results" else "Trending Feed",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer
+
+            val feedHeader: @Composable () -> Unit = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Promotional Banner Carousel
+                    Box(modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) {
+                        HorizontalPager(
+                            state = bannerPagerState,
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            pageSpacing = 12.dp,
+                            modifier = Modifier.fillMaxWidth().height(112.dp)
+                        ) { page ->
+                            if (page == 0) {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    "QUICK SELL",
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                "Turn items into cash today",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text(
+                                                "Post an ad for free in under 60 seconds",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Default.Sell,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    "VERIFIED DEALS",
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                "Trusted Local Sellers",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                "Chat directly & negotiate best prices",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Default.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Categories Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${filteredProducts.size}",
-                            fontSize = 11.sp,
+                            text = "Categories",
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (selectedCategoryId != null) {
+                            Text(
+                                text = "Clear Category",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { selectedCategoryId = null }
+                            )
+                        }
                     }
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onRefreshFeed,
-                        modifier = Modifier.size(32.dp)
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Refresh",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        item {
+                            CategoryChip(
+                                name = "All Items",
+                                icon = Icons.Default.GridView,
+                                isSelected = selectedCategoryId == null,
+                                bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                                iconColor = MaterialTheme.colorScheme.primary,
+                                onClick = { selectedCategoryId = null }
+                            )
+                        }
+
+                        items(topCategories) { cat ->
+                            CategoryChip(
+                                name = cat.name,
+                                icon = cat.icon,
+                                isSelected = selectedCategoryId == cat.id,
+                                bgColor = cat.bgColor,
+                                iconColor = cat.iconColor,
+                                onClick = { selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id }
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.height(28.dp)
+
+                    // Section Header: Feed Title + Item Count + Layout Switcher
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .background(if (isGridView) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(6.dp))
-                                    .clickable { isGridView = true },
-                                contentAlignment = Alignment.Center
+                            Text(
+                                text = if (selectedCategoryId != null) "Category Results" else "Trending Feed",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
                             ) {
-                                Icon(
-                                    Icons.Default.GridView,
-                                    contentDescription = "Grid View",
-                                    tint = if (isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                Text(
+                                    text = "${filteredProducts.size}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .background(if (!isGridView) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(6.dp))
-                                    .clickable { isGridView = false },
-                                contentAlignment = Alignment.Center
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onRefreshFeed,
+                                modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.ViewList,
-                                    contentDescription = "List View",
-                                    tint = if (!isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    Icons.Default.Refresh,
+                                    contentDescription = "Refresh",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .background(if (isGridView) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(6.dp))
+                                            .clickable { isGridView = true },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.GridView,
+                                            contentDescription = "Grid View",
+                                            tint = if (isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .background(if (!isGridView) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(6.dp))
+                                            .clickable { isGridView = false },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ViewList,
+                                            contentDescription = "List View",
+                                            tint = if (!isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -632,15 +583,19 @@ fun HomeScreenContent(
 
             // Feed Content Grid / List
             if (filteredProducts.isEmpty()) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 110.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    feedHeader()
+                    Spacer(modifier = Modifier.height(24.dp))
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(32.dp)
+                        modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp)
                     ) {
                         Icon(
                             Icons.Default.SearchOff,
@@ -678,12 +633,15 @@ fun HomeScreenContent(
                 LazyVerticalStaggeredGrid(
                     state = gridState,
                     columns = StaggeredGridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 80.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 90.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalItemSpacing = 10.dp,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filteredProducts) { item ->
+                    item(span = StaggeredGridItemSpan.FullLine) {
+                        feedHeader()
+                    }
+                    items(filteredProducts, key = { it.id }) { item ->
                         val isSaved = savedProductIds.contains(item.id)
                         ProductGridCard(
                             product = item,
@@ -696,11 +654,14 @@ fun HomeScreenContent(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 80.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 90.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filteredProducts) { item ->
+                    item {
+                        feedHeader()
+                    }
+                    items(filteredProducts, key = { it.id }) { item ->
                         val isSaved = savedProductIds.contains(item.id)
                         Card(
                             modifier = Modifier

@@ -373,6 +373,8 @@ interface SupabaseStorageApi {
 
 object NetworkManager {
     private const val TAG = "NetworkManager"
+    private const val DEFAULT_SUPABASE_URL = "https://ymjlffqyaspdbtukssah.supabase.co"
+    private const val DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltamxmZnF5YXNwZGJ0dWtzc2FoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTY0MDEzOTYsImV4cCI6MjA3MTk3NzM5Nn0.aFO0NDBFXl3hkiTANMqjvZHbbnGBqCo2FsEsi3tKt3g"
     private val refreshMutex = Mutex()
 
     var syncErrorMessage by mutableStateOf<String?>(null)
@@ -496,8 +498,10 @@ object NetworkManager {
         get() = customSupabaseUrl.ifEmpty {
             try {
                 BuildConfig.SUPABASE_URL.trim()
+                    .takeIf { it.isNotEmpty() && !it.contains("YOUR_SUPABASE_URL_HERE") }
+                    ?: DEFAULT_SUPABASE_URL
             } catch (_: Throwable) {
-                ""
+                DEFAULT_SUPABASE_URL
             }
         }
 
@@ -505,8 +509,10 @@ object NetworkManager {
         get() = customSupabaseAnonKey.ifEmpty {
             try {
                 BuildConfig.SUPABASE_ANON_KEY.trim()
+                    .takeIf { it.isNotEmpty() && !it.contains("YOUR_SUPABASE_ANON_KEY_HERE") }
+                    ?: DEFAULT_SUPABASE_ANON_KEY
             } catch (_: Throwable) {
-                ""
+                DEFAULT_SUPABASE_ANON_KEY
             }
         }
 

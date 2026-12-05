@@ -1,12 +1,15 @@
 package com.example.ui.auth
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -16,9 +19,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -254,294 +260,321 @@ fun LoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+    LaunchedEffect(Unit) {
+        NetworkManager.initialize(context.applicationContext)
+    }
+
+    fun submitAuth() {
+        val cleanEmail = email.trim().lowercase(Locale.US)
+        val cleanName = name.trim()
+        val cleanCity = city.trim()
+
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            inlineError = "Please enter a valid email address."
+            return
+        }
+        if (password.length < 6) {
+            inlineError = "Password must be at least 6 characters."
+            return
+        }
+        if (isSignUpMode && cleanName.isEmpty()) {
+            inlineError = "Please enter your full name."
+            return
+        }
+
+        coroutineScope.launch {
+            isLoading = true
+            inlineError = null
+            try {
+                if (isSignUpMode) {
+                    val resp = NetworkManager.signUpWithEmail(cleanEmail, password, cleanName, cleanCity)
+                    val uid = resp.user?.id.orEmpty()
+                    if (resp.accessToken.isNullOrBlank()) {
+                        isLoading = false
+                        inlineError = "Account created! Please confirm your email address, then sign in."
+                        isSignUpMode = false
+                    } else {
+                        isLoading = false
+                        onLoginSuccess(uid, cleanEmail, cleanName, cleanCity)
+                        Toast.makeText(context, "Welcome to Vibro, $cleanName!", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    val resp = NetworkManager.signInWithEmail(cleanEmail, password)
+                    val uid = resp.user?.id.orEmpty()
+                    val profile = if (uid.isNotBlank()) NetworkManager.fetchUserProfile(uid) else null
+                    val resolvedName = profile?.name?.takeIf { it.isNotBlank() }
+                        ?: resp.user?.userMetadata?.name
+                        ?: cleanEmail.substringBefore("@")
+                    val resolvedCity = profile?.location?.takeIf { it.isNotBlank() }
+                        ?: resp.user?.userMetadata?.city
+                        ?: "Addis Ababa"
+
+                    isLoading = false
+                    onLoginSuccess(uid, cleanEmail, resolvedName, resolvedCity)
+                    Toast.makeText(context, "Welcome back, $resolvedName!", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                isLoading = false
+                inlineError = e.message ?: "Authentication failed. Please try again."
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onSkip) {
-                    Icon(Icons.Default.Close, contentDescription = "Cancel")
+                    Icon(Icons.Default.Close, contentDescription = "Close")
                 }
                 TextButton(onClick = onSkip) {
-                    Text("Browse as Guest", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 20.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Campaign,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        "VIBRO MARKETPLACE",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                Text(
-                    text = if (isSignUpMode) "Create an Account" else "Welcome Back",
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = if (isSignUpMode)
-                        "Join Vibro to publish public listings, chat with buyers, and save favorites."
-                    else "Sign in to publish ads publicly, sync chats, and manage your listings.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(bottom = 24.dp)
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        if (isSignUpMode) {
-                            OutlinedTextField(
-                                value = name,
-                                onValueChange = { name = it; inlineError = null },
-                                label = { Text("Full Name") },
-                                leadingIcon = { Icon(Icons.Default.Person, null) },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it; inlineError = null },
-                            label = { Text("Email Address") },
-                            leadingIcon = { Icon(Icons.Default.Email, null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it; inlineError = null },
-                            label = { Text("Password (Min 6 Characters)") },
-                            leadingIcon = { Icon(Icons.Default.Lock, null) },
-                            trailingIcon = {
-                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
-                                    )
-                                }
-                            },
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        if (isSignUpMode) {
-                            var showCityDropdown by remember { mutableStateOf(false) }
-
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                OutlinedTextField(
-                                    value = city,
-                                    onValueChange = {},
-                                    label = { Text("Your City") },
-                                    leadingIcon = { Icon(Icons.Default.LocationOn, null) },
-                                    trailingIcon = {
-                                        IconButton(onClick = { showCityDropdown = true }) {
-                                            Icon(Icons.Default.ArrowDropDown, null)
-                                        }
-                                    },
-                                    readOnly = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                DropdownMenu(
-                                    expanded = showCityDropdown,
-                                    onDismissRequest = { showCityDropdown = false }
-                                ) {
-                                    ethiopianCities.forEach { choice ->
-                                        DropdownMenuItem(
-                                            text = { Text(choice.name) },
-                                            onClick = {
-                                                city = choice.name
-                                                showCityDropdown = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (!inlineError.isNullOrBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = inlineError!!,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Button(
-                    onClick = {
-                        val cleanEmail = email.trim().lowercase(Locale.US)
-                        val cleanName = name.trim()
-                        val cleanCity = city.trim()
-
-                        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
-                            inlineError = "Please enter a valid email address."
-                            return@Button
-                        }
-                        if (password.length < 6) {
-                            inlineError = "Password must be at least 6 characters."
-                            return@Button
-                        }
-                        if (isSignUpMode && cleanName.isEmpty()) {
-                            inlineError = "Please enter your full name."
-                            return@Button
-                        }
-                        if (!NetworkManager.isSupabaseConfigured) {
-                            inlineError = "Supabase backend is not configured."
-                            return@Button
-                        }
-
-                        coroutineScope.launch {
-                            isLoading = true
-                            inlineError = null
-                            try {
-                                if (isSignUpMode) {
-                                    val resp = NetworkManager.signUpWithEmail(cleanEmail, password, cleanName, cleanCity)
-                                    val uid = resp.user?.id.orEmpty()
-                                    if (resp.accessToken.isNullOrBlank()) {
-                                        isLoading = false
-                                        inlineError = "Account created! Please confirm your email address, then sign in."
-                                        isSignUpMode = false
-                                    } else {
-                                        isLoading = false
-                                        onLoginSuccess(uid, cleanEmail, cleanName, cleanCity)
-                                        Toast.makeText(context, "Welcome to Vibro, $cleanName!", Toast.LENGTH_LONG).show()
-                                    }
-                                } else {
-                                    val resp = NetworkManager.signInWithEmail(cleanEmail, password)
-                                    val uid = resp.user?.id.orEmpty()
-                                    val profile = if (uid.isNotBlank()) NetworkManager.fetchUserProfile(uid) else null
-                                    val resolvedName = profile?.name?.takeIf { it.isNotBlank() }
-                                        ?: resp.user?.userMetadata?.name
-                                        ?: cleanEmail.substringBefore("@")
-                                    val resolvedCity = profile?.location?.takeIf { it.isNotBlank() }
-                                        ?: resp.user?.userMetadata?.city
-                                        ?: "Addis Ababa"
-
-                                    isLoading = false
-                                    onLoginSuccess(uid, cleanEmail, resolvedName, resolvedCity)
-                                    Toast.makeText(context, "Welcome back, $resolvedName!", Toast.LENGTH_SHORT).show()
-                                }
-                            } catch (e: Exception) {
-                                isLoading = false
-                                inlineError = e.message ?: "Authentication failed. Please try again."
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    enabled = !isLoading
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.5.dp
-                        )
-                    } else {
-                        Text(
-                            text = if (isSignUpMode) "Create Account" else "Sign In",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                TextButton(
-                    onClick = {
-                        isSignUpMode = !isSignUpMode
-                        inlineError = null
-                    }
-                ) {
-                    Text(
-                        text = if (isSignUpMode)
-                            "Already have an account? Sign In"
-                        else "Don't have an account? Create one now",
+                        text = "Browse as Guest",
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Spacer(modifier = Modifier.height(16.dp))
             }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Brand Header
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Storefront,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = if (isSignUpMode) "Create your Vibro account" else "Welcome back to Vibro",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (isSignUpMode)
+                    "Post ads publicly, save favorites, and chat with buyers."
+                else "Sign in to manage your ads, favorites, and inbox.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Segmented Auth Mode Switcher
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.padding(4.dp)) {
+                    listOf(false to "Sign In", true to "Create Account").forEach { (mode, label) ->
+                        val active = isSignUpMode == mode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    isSignUpMode = mode
+                                    inlineError = null
+                                },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (active) 2.dp else 0.dp
+                        ) {
+                            Text(
+                                text = label,
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Form Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                shadowElevation = 2.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (isSignUpMode) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it; inlineError = null },
+                            label = { Text("Full Name") },
+                            leadingIcon = { Icon(Icons.Default.Person, null) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it; inlineError = null },
+                        label = { Text("Email Address") },
+                        leadingIcon = { Icon(Icons.Default.Email, null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; inlineError = null },
+                        label = { Text("Password (min 6 chars)") },
+                        leadingIcon = { Icon(Icons.Default.Lock, null) },
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = if (isSignUpMode) ImeAction.Next else ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                            onDone = { focusManager.clearFocus(); submitAuth() }
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    if (isSignUpMode) {
+                        var showCityDropdown by remember { mutableStateOf(false) }
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = city,
+                                onValueChange = {},
+                                label = { Text("Your City") },
+                                leadingIcon = { Icon(Icons.Default.LocationOn, null) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showCityDropdown = true }) {
+                                        Icon(Icons.Default.ArrowDropDown, null)
+                                    }
+                                },
+                                readOnly = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showCityDropdown = true },
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            DropdownMenu(
+                                expanded = showCityDropdown,
+                                onDismissRequest = { showCityDropdown = false }
+                            ) {
+                                ethiopianCities.forEach { choice ->
+                                    DropdownMenuItem(
+                                        text = { Text(choice.name) },
+                                        onClick = {
+                                            city = choice.name
+                                            showCityDropdown = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!inlineError.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = inlineError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { submitAuth() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !isLoading
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                        } else {
+                            Text(
+                                text = if (isSignUpMode) "Create Account" else "Sign In",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
