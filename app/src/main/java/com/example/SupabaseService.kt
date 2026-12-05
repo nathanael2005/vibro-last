@@ -1,130 +1,55 @@
 package com.example
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import com.example.model.Product
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.util.Base64
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.example.model.AppNotification
+import com.example.model.Product
+import com.example.model.RemoteCategory
+import com.example.model.Review
+import com.example.model.SpecFieldSchema
+import com.example.model.SpecFieldType
+import com.example.model.UserProfile
+import com.example.model.formatDisplayPrice
+import com.example.model.formatRelativeTimeFromMillis
+import com.example.model.mapConditionToSupabaseEnum
+import com.example.model.mapSupabaseConditionToDisplay
+import com.example.model.parseIsoTimestampMillis
+import com.example.model.parseNumericPrice
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.HttpException
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
-import retrofit2.http.*
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.Part
+import retrofit2.http.Path
+import retrofit2.http.Query
+import java.util.Locale
 import java.util.UUID
 
-// --- Supabase Network Response Models ---
-
-@JsonClass(generateAdapter = true)
-data class SupabaseProduct(
-    @Json(name = "id") val id: String?,
-    @Json(name = "title") val title: String?,
-    @Json(name = "price") val price: String?,
-    @Json(name = "location") val location: String?,
-    @Json(name = "condition") val condition: String?,
-    @Json(name = "description") val description: String?,
-    @Json(name = "imageUrl") val imageUrlCamel: String? = null,
-    @Json(name = "image_url") val imageUrlSnake: String? = null,
-    @Json(name = "image") val imageSimple: String? = null,
-    @Json(name = "img") val imageUrlImg: String? = null,
-    @Json(name = "photo") val imageUrlPhoto: String? = null,
-    @Json(name = "categoryId") val categoryIdCamel: String? = null,
-    @Json(name = "category_id") val categoryIdSnake: String? = null,
-    @Json(name = "sellerName") val sellerNameCamel: String? = null,
-    @Json(name = "seller_name") val sellerNameSnake: String? = null,
-    @Json(name = "isPromoted") val isPromotedCamel: Boolean? = null,
-    @Json(name = "is_promoted") val isPromotedSnake: Boolean? = null,
-    @Json(name = "timeAgo") val timeAgoCamel: String? = null,
-    @Json(name = "time_ago") val time_ago: String? = null,
-    @Json(name = "created_at") val createdAt: String? = null
-) {
-    constructor(
-        id: String,
-        title: String,
-        price: String,
-        imageUrl: String,
-        location: String,
-        condition: String,
-        description: String,
-        categoryId: String,
-        sellerName: String,
-        isPromoted: Boolean,
-        timeAgo: String
-    ) : this(
-        id = id,
-        title = title,
-        price = price,
-        location = location,
-        condition = condition,
-        description = description,
-        imageUrlCamel = imageUrl,
-        imageUrlSnake = imageUrl,
-        imageSimple = imageUrl,
-        imageUrlImg = imageUrl,
-        imageUrlPhoto = imageUrl,
-        categoryIdCamel = categoryId,
-        categoryIdSnake = categoryId,
-        sellerNameCamel = sellerName,
-        sellerNameSnake = sellerName,
-        isPromotedCamel = isPromoted,
-        isPromotedSnake = isPromoted,
-        timeAgoCamel = timeAgo,
-        time_ago = timeAgo,
-        createdAt = timeAgo
-    )
-
-    val imageUrl: String get() {
-        val raw = imageUrlCamel ?: imageUrlSnake ?: imageSimple ?: imageUrlImg ?: imageUrlPhoto ?: ""
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            return trimmed
-        }
-        if (trimmed.startsWith("data:image")) {
-            return trimmed
-        }
-        val cleanSupabaseUrl = NetworkManager.supabaseUrl.trim().removeSuffix("/")
-        if (cleanSupabaseUrl.isNotEmpty()) {
-            if (trimmed.contains("/")) {
-                if (trimmed.startsWith("public/")) {
-                    return "$cleanSupabaseUrl/storage/v1/object/$trimmed"
-                }
-                return "$cleanSupabaseUrl/storage/v1/object/public/$trimmed"
-            } else {
-                return "$cleanSupabaseUrl/storage/v1/object/public/ads/$trimmed"
-            }
-        }
-        return trimmed
-    }
-    val categoryId: String get() = categoryIdCamel ?: categoryIdSnake ?: "1"
-    val sellerName: String get() = sellerNameCamel ?: sellerNameSnake ?: "Verified Seller"
-    val isPromoted: Boolean get() = isPromotedCamel ?: isPromotedSnake ?: false
-    val timeAgo: String get() = timeAgoCamel ?: time_ago ?: createdAt ?: "Just now"
-}
-
-@JsonClass(generateAdapter = true)
-data class SupabaseChatThread(
-    @Json(name = "id") val id: String,
-    @Json(name = "senderName") val senderName: String,
-    @Json(name = "lastMessage") val lastMessage: String,
-    @Json(name = "time") val time: String
-)
-
-@JsonClass(generateAdapter = true)
-data class SupabaseChatMessage(
-    @Json(name = "id") val id: String? = null,
-    @Json(name = "threadId") val threadId: String,
-    @Json(name = "sender") val sender: String,
-    @Json(name = "content") val content: String,
-    @Json(name = "time") val time: String
-)
+// --- Auth & DTO Models ---
 
 @JsonClass(generateAdapter = true)
 data class ImageKitUploadResponse(
@@ -154,6 +79,11 @@ data class SupabaseSignInRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class SupabaseRefreshTokenRequest(
+    @Json(name = "refresh_token") val refreshToken: String
+)
+
+@JsonClass(generateAdapter = true)
 data class SupabaseAuthUserMetadata(
     @Json(name = "name") val name: String? = null,
     @Json(name = "city") val city: String? = null
@@ -175,24 +105,86 @@ data class SupabaseAuthResponse(
     @Json(name = "user") val user: SupabaseAuthUser? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class SupabaseConversationDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "product_id") val productId: String,
+    @Json(name = "buyer_id") val buyerId: String,
+    @Json(name = "seller_id") val sellerId: String,
+    @Json(name = "last_message") val lastMessage: String? = null,
+    @Json(name = "last_message_at") val lastMessageAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SupabaseMessageDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "conversation_id") val conversationId: String,
+    @Json(name = "sender_id") val senderId: String,
+    @Json(name = "recipient_id") val recipientId: String? = null,
+    @Json(name = "content") val content: String,
+    @Json(name = "is_read") val isRead: Boolean? = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SupabaseFavoriteInsertDto(
+    @Json(name = "user_id") val userId: String,
+    @Json(name = "product_id") val productId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SupabaseReviewInsertDto(
+    @Json(name = "seller_id") val sellerId: String,
+    @Json(name = "author_id") val authorId: String,
+    @Json(name = "rating") val rating: Int,
+    @Json(name = "comment") val comment: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SupabaseBoostRequestInsertDto(
+    @Json(name = "product_id") val productId: String,
+    @Json(name = "user_id") val userId: String,
+    @Json(name = "boost_package") val boostPackage: String,
+    @Json(name = "price") val price: Double,
+    @Json(name = "transaction_id") val transactionId: String,
+    @Json(name = "payment_method") val paymentMethod: String = "CBE",
+    @Json(name = "duration_days") val durationDays: Int = 7
+)
+
 // --- Retrofit API Interfaces ---
 
 interface SupabaseAuthApi {
     @POST("signup")
-    suspend fun signUp(
-        @Body request: SupabaseSignUpRequest
-    ): Response<SupabaseAuthResponse>
+    suspend fun signUp(@Body request: SupabaseSignUpRequest): Response<SupabaseAuthResponse>
 
     @POST("token?grant_type=password")
-    suspend fun signIn(
-        @Body request: SupabaseSignInRequest
-    ): Response<SupabaseAuthResponse>
+    suspend fun signIn(@Body request: SupabaseSignInRequest): Response<SupabaseAuthResponse>
+
+    @POST("token?grant_type=refresh_token")
+    suspend fun refreshToken(@Body request: SupabaseRefreshTokenRequest): Response<SupabaseAuthResponse>
+
+    @GET("user")
+    suspend fun getCurrentUser(): Response<SupabaseAuthUser>
 }
 
 interface SupabaseApi {
+    // --- Products ---
     @GET("products")
     suspend fun getProducts(
-        @Query("select") select: String = "*"
+        @Query("select") select: String = "*,profiles(id,name,profile_image_url,phone_number,location,is_verified,rating,review_count,store_name),categories(id,parent_id,name)",
+        @Query("status") statusFilter: String? = "eq.active",
+        @Query("order") order: String = "boost_level.desc,created_at.desc",
+        @Query("limit") limit: Int = 60,
+        @Query("offset") offset: Int = 0
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @GET("products")
+    suspend fun getProductsByUser(
+        @Query("select") select: String = "*,profiles(id,name,profile_image_url,phone_number,location,is_verified,rating,review_count,store_name),categories(id,parent_id,name)",
+        @Query("user_id") userIdFilter: String,
+        @Query("order") order: String = "created_at.desc",
+        @Query("limit") limit: Int = 60
     ): List<Map<String, @JvmSuppressWildcards Any>>
 
     @POST("products")
@@ -201,60 +193,157 @@ interface SupabaseApi {
         @Header("Prefer") prefer: String = "return=representation"
     ): List<Map<String, @JvmSuppressWildcards Any>>
 
-    @GET("ads")
-    suspend fun getAds(
-        @Query("select") select: String = "*"
-    ): List<Map<String, @JvmSuppressWildcards Any>>
-
-    @POST("ads")
-    suspend fun insertAd(
+    @PATCH("products")
+    suspend fun updateProduct(
+        @Query("id") idQuery: String,
         @Body product: Map<String, @JvmSuppressWildcards Any>,
         @Header("Prefer") prefer: String = "return=representation"
     ): List<Map<String, @JvmSuppressWildcards Any>>
 
-    @PATCH("products")
-    suspend fun updateProduct(
-        @Query("id") idQuery: String,
-        @Body product: Map<String, @JvmSuppressWildcards Any>
-    ): List<Map<String, @JvmSuppressWildcards Any>>
-
-    @PATCH("ads")
-    suspend fun updateAd(
-        @Query("id") idQuery: String,
-        @Body product: Map<String, @JvmSuppressWildcards Any>
-    ): List<Map<String, @JvmSuppressWildcards Any>>
-
     @DELETE("products")
     suspend fun deleteProduct(
-        @Query("id") idQuery: String
+        @Query("id") idQuery: String,
+        @Header("Prefer") prefer: String = "return=representation"
     ): List<Map<String, @JvmSuppressWildcards Any>>
 
-    @DELETE("ads")
-    suspend fun deleteAd(
-        @Query("id") idQuery: String
+    // --- Categories ---
+    @GET("categories")
+    suspend fun getCategories(
+        @Query("select") select: String = "id,parent_id,name,specifications",
+        @Query("order") order: String = "id.asc",
+        @Query("limit") limit: Int = 500
     ): List<Map<String, @JvmSuppressWildcards Any>>
 
-    @GET("chat_threads")
-    suspend fun getChatThreads(
-        @Query("select") select: String = "*"
-    ): List<SupabaseChatThread>
+    // --- Profiles ---
+    @GET("profiles")
+    suspend fun getProfiles(
+        @Query("select") select: String = "*",
+        @Query("id") idFilter: String? = null,
+        @Query("limit") limit: Int = 50
+    ): List<Map<String, @JvmSuppressWildcards Any>>
 
-    @POST("chat_threads")
-    suspend fun insertChatThread(
-        @Body thread: SupabaseChatThread,
+    @PATCH("profiles")
+    suspend fun updateProfile(
+        @Query("id") idFilter: String,
+        @Body updates: Map<String, @JvmSuppressWildcards Any>,
         @Header("Prefer") prefer: String = "return=representation"
-    ): List<SupabaseChatThread>
+    ): List<Map<String, @JvmSuppressWildcards Any>>
 
-    @GET("chat_messages")
-    suspend fun getChatMessages(
-        @Query("select") select: String = "*"
-    ): List<SupabaseChatMessage>
+    // --- Conversations & Messages ---
+    @GET("conversations")
+    suspend fun getConversations(
+        @Query("select") select: String = "*",
+        @Query("or") participantOr: String? = null,
+        @Query("product_id") productIdFilter: String? = null,
+        @Query("buyer_id") buyerIdFilter: String? = null,
+        @Query("seller_id") sellerIdFilter: String? = null,
+        @Query("order") order: String = "last_message_at.desc.nullslast"
+    ): List<SupabaseConversationDto>
 
-    @POST("chat_messages")
-    suspend fun insertChatMessage(
-        @Body message: SupabaseChatMessage,
+    @POST("conversations")
+    suspend fun insertConversation(
+        @Body conversation: SupabaseConversationDto,
         @Header("Prefer") prefer: String = "return=representation"
-    ): List<SupabaseChatMessage>
+    ): List<SupabaseConversationDto>
+
+    @PATCH("conversations")
+    suspend fun updateConversation(
+        @Query("id") idFilter: String,
+        @Body updates: Map<String, @JvmSuppressWildcards Any>
+    ): List<SupabaseConversationDto>
+
+    @GET("messages")
+    suspend fun getMessages(
+        @Query("select") select: String = "*",
+        @Query("conversation_id") conversationIdFilter: String? = null,
+        @Query("or") participantOr: String? = null,
+        @Query("order") order: String = "created_at.asc",
+        @Query("limit") limit: Int = 250
+    ): List<SupabaseMessageDto>
+
+    @POST("messages")
+    suspend fun insertMessage(
+        @Body message: SupabaseMessageDto,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): List<SupabaseMessageDto>
+
+    @PATCH("messages")
+    suspend fun markMessagesRead(
+        @Query("conversation_id") conversationIdFilter: String,
+        @Query("recipient_id") recipientIdFilter: String,
+        @Query("is_read") isReadFilter: String = "eq.false",
+        @Body updates: Map<String, @JvmSuppressWildcards Any> = mapOf("is_read" to true)
+    ): List<SupabaseMessageDto>
+
+    // --- Favorites ---
+    @GET("user_favorites")
+    suspend fun getFavorites(
+        @Query("select") select: String = "id,user_id,product_id",
+        @Query("user_id") userIdFilter: String
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("user_favorites")
+    suspend fun insertFavorite(
+        @Body fav: SupabaseFavoriteInsertDto,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @DELETE("user_favorites")
+    suspend fun deleteFavorite(
+        @Query("user_id") userIdFilter: String,
+        @Query("product_id") productIdFilter: String
+    ): Response<Unit>
+
+    // --- Reviews ---
+    @GET("reviews")
+    suspend fun getReviews(
+        @Query("select") select: String = "id,created_at,seller_id,author_id,rating,comment",
+        @Query("seller_id") sellerIdFilter: String? = null,
+        @Query("order") order: String = "created_at.desc",
+        @Query("limit") limit: Int = 100
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("reviews")
+    suspend fun insertReview(
+        @Body review: SupabaseReviewInsertDto,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    // --- Notifications ---
+    @GET("notifications")
+    suspend fun getNotifications(
+        @Query("select") select: String = "*",
+        @Query("user_id") userIdFilter: String,
+        @Query("order") order: String = "created_at.desc",
+        @Query("limit") limit: Int = 50
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @PATCH("notifications")
+    suspend fun markNotificationRead(
+        @Query("id") idFilter: String,
+        @Body updates: Map<String, @JvmSuppressWildcards Any> = mapOf("is_read" to true)
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @PATCH("notifications")
+    suspend fun markAllNotificationsRead(
+        @Query("user_id") userIdFilter: String,
+        @Query("is_read") isReadFilter: String = "eq.false",
+        @Body updates: Map<String, @JvmSuppressWildcards Any> = mapOf("is_read" to true)
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    // --- Boost Requests ---
+    @GET("boost_requests")
+    suspend fun getBoostRequests(
+        @Query("select") select: String = "*",
+        @Query("user_id") userIdFilter: String,
+        @Query("order") order: String = "created_at.desc"
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("boost_requests")
+    suspend fun insertBoostRequest(
+        @Body request: SupabaseBoostRequestInsertDto,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): List<Map<String, @JvmSuppressWildcards Any>>
 }
 
 interface ImageKitApi {
@@ -263,8 +352,8 @@ interface ImageKitApi {
     suspend fun uploadFile(
         @Header("Authorization") authHeader: String,
         @Part file: MultipartBody.Part,
-        @Part("fileName") fileName: okhttp3.RequestBody,
-        @Part("publicKey") publicKey: okhttp3.RequestBody
+        @Part("fileName") fileName: RequestBody,
+        @Part("publicKey") publicKey: RequestBody
     ): Response<ImageKitUploadResponse>
 }
 
@@ -273,39 +362,115 @@ interface SupabaseStorageApi {
     suspend fun uploadFile(
         @Header("Authorization") authHeader: String,
         @Header("apikey") apiKey: String,
-        @Path("bucket") bucket: String,
-        @Path("filename") filename: String,
-        @Body file: okhttp3.RequestBody
+        @Header("x-upsert") upsert: String = "true",
+        @Path(value = "bucket", encoded = true) bucket: String,
+        @Path(value = "filename", encoded = true) filename: String,
+        @Body file: RequestBody
     ): Response<Map<String, Any>>
 }
 
-// --- Network Service Singleton Manager ---
+// --- Network & Session Manager ---
 
 object NetworkManager {
     private const val TAG = "NetworkManager"
-    var syncErrorMessage by androidx.compose.runtime.mutableStateOf<String?>(null)
-    var syncItemCount by androidx.compose.runtime.mutableStateOf<Int>(0)
+    private val refreshMutex = Mutex()
+
+    var syncErrorMessage by mutableStateOf<String?>(null)
+    var syncItemCount by mutableStateOf(0)
+    var lastSyncMillis by mutableStateOf(0L)
+
     fun getErrorMessage(e: Exception): String {
-        if (e is retrofit2.HttpException) {
-            val body = e.response()?.errorBody()?.string()
+        if (e is HttpException) {
+            val body = try {
+                e.response()?.errorBody()?.string()
+            } catch (_: Exception) {
+                null
+            }
             if (!body.isNullOrBlank()) return "HTTP ${e.code()}: $body"
+            return "HTTP ${e.code()}: ${e.message()}"
         }
         return e.message ?: "Unknown error"
     }
 
-    private var sharedPrefs: android.content.SharedPreferences? = null
+    private var sharedPrefs: SharedPreferences? = null
     var customSupabaseUrl: String = ""
     var customSupabaseAnonKey: String = ""
 
-    fun initialize(context: android.content.Context) {
+    @Volatile
+    var currentAccessToken: String = ""
+        private set
+
+    @Volatile
+    var currentRefreshToken: String = ""
+        private set
+
+    @Volatile
+    var tokenExpiresAtEpochSec: Long = 0L
+        private set
+
+    @Volatile
+    var currentUserId: String = ""
+        private set
+
+    fun initialize(context: Context) {
         if (sharedPrefs == null) {
-            sharedPrefs = context.getSharedPreferences("supabase_config", android.content.Context.MODE_PRIVATE)
+            sharedPrefs = context.applicationContext.getSharedPreferences("supabase_config", Context.MODE_PRIVATE)
             customSupabaseUrl = sharedPrefs?.getString("supabase_url", "") ?: ""
             customSupabaseAnonKey = sharedPrefs?.getString("supabase_anon_key", "") ?: ""
+            currentAccessToken = sharedPrefs?.getString("supabase_access_token", "") ?: ""
+            currentRefreshToken = sharedPrefs?.getString("supabase_refresh_token", "") ?: ""
+            tokenExpiresAtEpochSec = sharedPrefs?.getLong("supabase_token_expires_at", 0L) ?: 0L
+            currentUserId = sharedPrefs?.getString("supabase_user_id", "") ?: ""
         }
     }
 
-    fun saveConfig(context: android.content.Context, url: String, key: String) {
+    fun saveSession(authResp: SupabaseAuthResponse) {
+        val cleanAccess = authResp.accessToken?.trim().orEmpty()
+        val cleanRefresh = authResp.refreshToken?.trim().orEmpty()
+        val uid = authResp.user?.id?.trim().orEmpty()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val expiresAt = if ((authResp.expiresIn ?: 0L) > 0L) nowSec + authResp.expiresIn!! else 0L
+
+        if (cleanAccess.isNotEmpty()) {
+            currentAccessToken = cleanAccess
+            sharedPrefs?.edit()?.putString("supabase_access_token", cleanAccess)?.apply()
+        }
+        if (cleanRefresh.isNotEmpty()) {
+            currentRefreshToken = cleanRefresh
+            sharedPrefs?.edit()?.putString("supabase_refresh_token", cleanRefresh)?.apply()
+        }
+        if (expiresAt > 0L) {
+            tokenExpiresAtEpochSec = expiresAt
+            sharedPrefs?.edit()?.putLong("supabase_token_expires_at", expiresAt)?.apply()
+        }
+        if (uid.isNotEmpty()) {
+            currentUserId = uid
+            sharedPrefs?.edit()?.putString("supabase_user_id", uid)?.apply()
+        }
+    }
+
+    fun saveAuthToken(token: String?) {
+        val clean = token?.trim().orEmpty()
+        if (clean.isNotEmpty()) {
+            currentAccessToken = clean
+            sharedPrefs?.edit()?.putString("supabase_access_token", clean)?.apply()
+        }
+    }
+
+    fun clearAuthToken() {
+        currentAccessToken = ""
+        currentRefreshToken = ""
+        tokenExpiresAtEpochSec = 0L
+        currentUserId = ""
+        sharedPrefs?.edit()
+            ?.remove("supabase_access_token")
+            ?.remove("supabase_refresh_token")
+            ?.remove("supabase_token_expires_at")
+            ?.remove("supabase_user_id")
+            ?.apply()
+    }
+
+    fun saveConfig(context: Context, url: String, key: String) {
         initialize(context)
         customSupabaseUrl = url.trim()
         customSupabaseAnonKey = key.trim()
@@ -316,7 +481,7 @@ object NetworkManager {
         }
     }
 
-    fun clearConfig(context: android.content.Context) {
+    fun clearConfig(context: Context) {
         initialize(context)
         customSupabaseUrl = ""
         customSupabaseAnonKey = ""
@@ -327,12 +492,11 @@ object NetworkManager {
         }
     }
 
-    // Retrieve environment variables compiled via Secrets Gradle Plugin or dynamic overrides
     val supabaseUrl: String
         get() = customSupabaseUrl.ifEmpty {
             try {
                 BuildConfig.SUPABASE_URL.trim()
-            } catch (e: Throwable) {
+            } catch (_: Throwable) {
                 ""
             }
         }
@@ -341,20 +505,20 @@ object NetworkManager {
         get() = customSupabaseAnonKey.ifEmpty {
             try {
                 BuildConfig.SUPABASE_ANON_KEY.trim()
-            } catch (e: Throwable) {
+            } catch (_: Throwable) {
                 ""
             }
         }
 
     val imageKitPublicKey: String = try {
         BuildConfig.IMAGEKIT_PUBLIC_KEY.trim()
-    } catch (e: Throwable) {
+    } catch (_: Throwable) {
         ""
     }
 
     val imageKitPrivateKey: String = try {
         BuildConfig.IMAGEKIT_PRIVATE_KEY.trim()
-    } catch (e: Throwable) {
+    } catch (_: Throwable) {
         ""
     }
 
@@ -365,10 +529,13 @@ object NetworkManager {
             return url.isNotEmpty() && key.isNotEmpty() && !url.contains("YOUR_SUPABASE_URL_HERE")
         }
 
-    val isImageKitConfigured: Boolean = imageKitPublicKey.isNotEmpty() && imageKitPrivateKey.isNotEmpty() && !imageKitPublicKey.contains("YOUR_IMAGEKIT_PUBLIC_KEY_HERE")
+    val isImageKitConfigured: Boolean =
+        imageKitPublicKey.isNotEmpty() &&
+            imageKitPrivateKey.isNotEmpty() &&
+            !imageKitPublicKey.contains("YOUR_IMAGEKIT_PUBLIC_KEY_HERE")
 
-    val adTableKeys = java.util.concurrent.CopyOnWriteArraySet<String>()
-    val productTableKeys = java.util.concurrent.CopyOnWriteArraySet<String>()
+    val hasAuthenticatedSession: Boolean
+        get() = currentAccessToken.isNotBlank() && currentUserId.isNotBlank()
 
     private val moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
@@ -377,12 +544,13 @@ object NetworkManager {
     private fun createOkHttpClient(apiKey: String): OkHttpClient {
         return OkHttpClient.Builder()
             .addInterceptor(HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BODY
+                level = HttpLoggingInterceptor.Level.BASIC
             })
             .addInterceptor { chain ->
+                val bearer = currentAccessToken.ifBlank { apiKey }
                 val request = chain.request().newBuilder()
                     .addHeader("apikey", apiKey)
-                    .addHeader("Authorization", "Bearer $apiKey")
+                    .addHeader("Authorization", "Bearer $bearer")
                     .addHeader("Content-Type", "application/json")
                     .build()
                 chain.proceed(request)
@@ -402,22 +570,21 @@ object NetworkManager {
             if (cachedSupabaseApi != null && cachedUrlForApi == url && cachedKeyForApi == key) {
                 return cachedSupabaseApi
             }
-            try {
+            return try {
                 val baseUrl = if (url.endsWith("/")) url else "$url/"
                 val fullUrl = "${baseUrl}rest/v1/"
-                val client = createOkHttpClient(key)
                 cachedSupabaseApi = Retrofit.Builder()
                     .baseUrl(fullUrl)
                     .addConverterFactory(MoshiConverterFactory.create(moshi))
-                    .client(client)
+                    .client(createOkHttpClient(key))
                     .build()
                     .create(SupabaseApi::class.java)
                 cachedUrlForApi = url
                 cachedKeyForApi = key
-                return cachedSupabaseApi
+                cachedSupabaseApi
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to initialize SupabaseApi client: ", e)
-                return null
+                null
             }
         }
 
@@ -433,30 +600,28 @@ object NetworkManager {
             if (cachedSupabaseAuthApi != null && cachedUrlForAuth == url && cachedKeyForAuth == key) {
                 return cachedSupabaseAuthApi
             }
-            try {
+            return try {
                 val baseUrl = if (url.endsWith("/")) url else "$url/"
                 val fullUrl = "${baseUrl}auth/v1/"
-                val client = createOkHttpClient(key)
                 cachedSupabaseAuthApi = Retrofit.Builder()
                     .baseUrl(fullUrl)
                     .addConverterFactory(MoshiConverterFactory.create(moshi))
-                    .client(client)
+                    .client(createOkHttpClient(key))
                     .build()
                     .create(SupabaseAuthApi::class.java)
                 cachedUrlForAuth = url
                 cachedKeyForAuth = key
-                return cachedSupabaseAuthApi
+                cachedSupabaseAuthApi
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to initialize SupabaseAuthApi client: ", e)
-                return null
+                null
             }
         }
 
-    // ImageKit Direct Upload Retrofit Client
     val imageKitApi: ImageKitApi? by lazy {
         try {
             val loggingInterceptor = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BODY
+                level = HttpLoggingInterceptor.Level.BASIC
             }
             val client = OkHttpClient.Builder()
                 .addInterceptor(loggingInterceptor)
@@ -474,51 +639,6 @@ object NetworkManager {
         }
     }
 
-    // Clean base64 auth token generator for raw private key
-    fun getImageKitBasicAuthToken(): String {
-        val credentials = "$imageKitPrivateKey:"
-        val base64Token = Base64.encodeToString(credentials.toByteArray(), Base64.NO_WRAP)
-        return "Basic $base64Token"
-    }
-
-    /**
-     * Upload an image to ImageKit using ImageKit API.
-     * Support binary multipart upload.
-     */
-    suspend fun uploadImageToImageKit(
-        imageBytes: ByteArray,
-        customFileName: String = "ad_image_${UUID.randomUUID()}.jpg"
-    ): String? {
-        if (!isImageKitConfigured) {
-            Log.w(TAG, "ImageKit properties missing in .env")
-            return null
-        }
-
-        val api = imageKitApi ?: return null
-
-        return try {
-            val authHeader = getImageKitBasicAuthToken()
-            val fileRequestBody = imageBytes.toRequestBody("image/jpeg".toMediaTypeOrNull(), 0, imageBytes.size)
-            val filePart = MultipartBody.Part.createFormData("file", customFileName, fileRequestBody)
-
-            val fileNameBody = customFileName.toRequestBody("text/plain".toMediaTypeOrNull())
-            val publicKeyBody = imageKitPublicKey.toRequestBody("text/plain".toMediaTypeOrNull())
-
-            val response = api.uploadFile(authHeader, filePart, fileNameBody, publicKeyBody)
-            if (response.isSuccessful && response.body() != null) {
-                val url = response.body()?.url
-                Log.i(TAG, "Successfully uploaded file to ImageKit: $url")
-                url
-            } else {
-                Log.e(TAG, "ImageKit upload failed with code: ${response.code()} ${response.errorBody()?.string()}")
-                null
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception uploading image file to ImageKit", e)
-            null
-        }
-    }
-
     private var cachedSupabaseStorageApi: SupabaseStorageApi? = null
     private var cachedUrlForStorage: String = ""
     private var cachedKeyForStorage: String = ""
@@ -531,9 +651,9 @@ object NetworkManager {
             if (cachedSupabaseStorageApi != null && cachedUrlForStorage == url && cachedKeyForStorage == key) {
                 return cachedSupabaseStorageApi
             }
-            try {
+            return try {
                 val loggingInterceptor = HttpLoggingInterceptor().apply {
-                    level = HttpLoggingInterceptor.Level.BODY
+                    level = HttpLoggingInterceptor.Level.BASIC
                 }
                 val storageClient = OkHttpClient.Builder()
                     .addInterceptor(loggingInterceptor)
@@ -549,69 +669,546 @@ object NetworkManager {
                     .create(SupabaseStorageApi::class.java)
                 cachedUrlForStorage = url
                 cachedKeyForStorage = key
-                return cachedSupabaseStorageApi
+                cachedSupabaseStorageApi
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to initialize SupabaseStorageApi client: ", e)
-                return null
+                null
             }
         }
 
-    /**
-     * Upload an image to Supabase Storage dynamically using existing SUPABASE_ANON_KEY.
-     * Tries "ads" bucket first, then "products", then "images" bucket.
-     */
+    fun getImageKitBasicAuthToken(): String {
+        val credentials = "$imageKitPrivateKey:"
+        val base64Token = Base64.encodeToString(credentials.toByteArray(), Base64.NO_WRAP)
+        return "Basic $base64Token"
+    }
+
+    suspend fun ensureValidSession(): Boolean = refreshMutex.withLock {
+        if (!isSupabaseConfigured || currentRefreshToken.isBlank()) {
+            return hasAuthenticatedSession
+        }
+        val nowSec = System.currentTimeMillis() / 1000L
+        val needsRefresh = currentAccessToken.isBlank() ||
+            (tokenExpiresAtEpochSec > 0L && nowSec >= tokenExpiresAtEpochSec - 90L)
+        if (!needsRefresh && currentUserId.isNotBlank()) {
+            return true
+        }
+        return try {
+            val authApi = supabaseAuthApi ?: return false
+            val resp = authApi.refreshToken(SupabaseRefreshTokenRequest(currentRefreshToken))
+            if (resp.isSuccessful && resp.body() != null) {
+                saveSession(resp.body()!!)
+                if (currentUserId.isBlank()) {
+                    val userResp = authApi.getCurrentUser()
+                    if (userResp.isSuccessful && userResp.body() != null) {
+                        currentUserId = userResp.body()!!.id
+                        sharedPrefs?.edit()?.putString("supabase_user_id", currentUserId)?.apply()
+                    }
+                }
+                true
+            } else {
+                Log.w(TAG, "Token refresh rejected (${resp.code()}): ${resp.errorBody()?.string()}")
+                if (resp.code() == 400 || resp.code() == 401) {
+                    clearAuthToken()
+                }
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Token refresh skipped due to network error: ${e.message}")
+            hasAuthenticatedSession
+        }
+    }
+
+    suspend fun <T> withAuthenticatedRetry(block: suspend () -> T): T {
+        ensureValidSession()
+        return try {
+            block()
+        } catch (e: HttpException) {
+            if (e.code() == 401 && currentRefreshToken.isNotBlank()) {
+                tokenExpiresAtEpochSec = 1L
+                val refreshed = ensureValidSession()
+                if (refreshed) {
+                    return block()
+                }
+            }
+            throw e
+        }
+    }
+
+    suspend fun uploadImageToImageKit(
+        imageBytes: ByteArray,
+        customFileName: String = "ad_${UUID.randomUUID()}.jpg"
+    ): String? {
+        if (!isImageKitConfigured) return null
+        val api = imageKitApi ?: return null
+        return try {
+            val authHeader = getImageKitBasicAuthToken()
+            val fileRequestBody = imageBytes.toRequestBody("image/jpeg".toMediaTypeOrNull(), 0, imageBytes.size)
+            val filePart = MultipartBody.Part.createFormData("file", customFileName, fileRequestBody)
+            val fileNameBody = customFileName.toRequestBody("text/plain".toMediaTypeOrNull())
+            val publicKeyBody = imageKitPublicKey.toRequestBody("text/plain".toMediaTypeOrNull())
+
+            val response = api.uploadFile(authHeader, filePart, fileNameBody, publicKeyBody)
+            if (response.isSuccessful && response.body() != null) {
+                response.body()?.url
+            } else {
+                Log.e(TAG, "ImageKit upload failed (${response.code()}): ${response.errorBody()?.string()}")
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Exception uploading to ImageKit", e)
+            null
+        }
+    }
+
     suspend fun uploadImageToSupabase(
         imageBytes: ByteArray,
-        customFileName: String = "ad_image_${UUID.randomUUID()}.jpg"
+        customFileName: String = "ad_${UUID.randomUUID()}.jpg",
+        buckets: List<String> = listOf("products", "chat_images")
     ): String? {
         if (!isSupabaseConfigured) return null
+        ensureValidSession()
         val api = supabaseStorageApi ?: return null
-
         val requestBody = imageBytes.toRequestBody("image/jpeg".toMediaTypeOrNull(), 0, imageBytes.size)
-        val authHeader = "Bearer $supabaseAnonKey"
+        val bearer = currentAccessToken.ifBlank { supabaseAnonKey }
+        val authHeader = "Bearer $bearer"
+        val uidPrefix = currentUserId.ifBlank { "anon" }
 
-        val buckets = listOf("ads", "products", "images")
         for (bucket in buckets) {
+            val objectPath = if (bucket == "chat_images") "$uidPrefix/$customFileName" else customFileName
             try {
-                Log.d(TAG, "Attempting to upload file to Supabase Storage bucket '$bucket'...")
-                val response = api.uploadFile(authHeader, supabaseAnonKey, bucket, customFileName, requestBody)
+                val response = api.uploadFile(
+                    authHeader = authHeader,
+                    apiKey = supabaseAnonKey,
+                    upsert = "true",
+                    bucket = bucket,
+                    filename = objectPath,
+                    file = requestBody
+                )
                 if (response.isSuccessful) {
                     val cleanBaseUrl = supabaseUrl.removeSuffix("/")
-                    val finalUrl = "$cleanBaseUrl/storage/v1/object/public/$bucket/$customFileName"
-                    Log.i(TAG, "Successfully uploaded file to Supabase Storage bucket '$bucket': $finalUrl")
-                    return finalUrl
+                    return "$cleanBaseUrl/storage/v1/object/public/$bucket/$objectPath"
                 } else {
-                    Log.w(TAG, "Failed to upload to Supabase bucket '$bucket', status: ${response.code()} ${response.errorBody()?.string()}")
+                    Log.w(TAG, "Upload to bucket '$bucket' failed (${response.code()}): ${response.errorBody()?.string()}")
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Exception uploading image to Supabase bucket '$bucket'", e)
+                Log.e(TAG, "Exception uploading to bucket '$bucket'", e)
             }
         }
         return null
     }
 
+    suspend fun uploadAdImage(imageBytes: ByteArray): String? {
+        val fileName = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+        return uploadImageToImageKit(imageBytes, fileName)
+            ?: uploadImageToSupabase(imageBytes, fileName, listOf("products", "chat_images"))
+    }
+
     suspend fun signUpWithEmail(email: String, password: String, name: String, city: String): SupabaseAuthResponse {
-        val api = supabaseAuthApi ?: throw Exception("Supabase authentication is currently unconfigured or unavailable.")
-        val response = api.signUp(SupabaseSignUpRequest(email, password, BaseUserMetadata(name, city)))
+        val api = supabaseAuthApi ?: throw Exception("Supabase authentication is currently unavailable.")
+        val cleanEmail = email.trim().lowercase(Locale.US)
+        val response = api.signUp(SupabaseSignUpRequest(cleanEmail, password, BaseUserMetadata(name.trim(), city.trim())))
         if (response.isSuccessful) {
-            return response.body() ?: throw Exception("Empty response from authentication server.")
+            val authResp = response.body() ?: throw Exception("Empty response from authentication server.")
+            saveSession(authResp)
+            // Persist city/location onto profiles row created by handle_new_user() trigger
+            val uid = authResp.user?.id
+            if (!uid.isNullOrBlank() && !authResp.accessToken.isNullOrBlank()) {
+                try {
+                    supabaseApi?.updateProfile(
+                        idFilter = "eq.$uid",
+                        updates = mapOf(
+                            "name" to name.trim(),
+                            "location" to city.trim()
+                        )
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Initial profile patch skipped: ${e.message}")
+                }
+            }
+            return authResp
         } else {
             val errorBody = response.errorBody()?.string() ?: "Unknown sign up error"
-            Log.e(TAG, "Sign up failed: $errorBody")
             throw Exception(parseAuthError(errorBody))
         }
     }
 
     suspend fun signInWithEmail(email: String, password: String): SupabaseAuthResponse {
-        val api = supabaseAuthApi ?: throw Exception("Supabase authentication is currently unconfigured or unavailable.")
-        val response = api.signIn(SupabaseSignInRequest(email, password))
+        val api = supabaseAuthApi ?: throw Exception("Supabase authentication is currently unavailable.")
+        val cleanEmail = email.trim().lowercase(Locale.US)
+        val response = api.signIn(SupabaseSignInRequest(cleanEmail, password))
         if (response.isSuccessful) {
-            return response.body() ?: throw Exception("Empty response from authentication server.")
+            val authResp = response.body() ?: throw Exception("Empty response from authentication server.")
+            saveSession(authResp)
+            return authResp
         } else {
             val errorBody = response.errorBody()?.string() ?: "Unknown sign in error"
-            Log.e(TAG, "Sign in failed: $errorBody")
             throw Exception(parseAuthError(errorBody))
         }
+    }
+
+    suspend fun fetchUserProfile(userId: String): UserProfile? {
+        val api = supabaseApi ?: return null
+        return try {
+            val rows = api.getProfiles(idFilter = "eq.$userId", limit = 1)
+            rows.firstOrNull()?.let { mapMapToUserProfile(it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchUserProfile failed: ${getErrorMessage(e)}")
+            null
+        }
+    }
+
+    suspend fun updateMyProfile(
+        name: String,
+        city: String,
+        phoneNumber: String,
+        bio: String,
+        storeName: String,
+        avatarUrl: String? = null
+    ): UserProfile? {
+        val uid = currentUserId
+        if (uid.isBlank()) return null
+        val api = supabaseApi ?: return null
+        val updates = mutableMapOf<String, Any>(
+            "name" to name.trim(),
+            "location" to city.trim(),
+            "phone_number" to phoneNumber.trim(),
+            "bio" to bio.trim(),
+            "store_name" to storeName.trim(),
+            "last_active" to java.time.Instant.now().toString()
+        )
+        if (!avatarUrl.isNullOrBlank()) {
+            updates["profile_image_url"] = avatarUrl.trim()
+        }
+        val rows = withAuthenticatedRetry {
+            api.updateProfile(idFilter = "eq.$uid", updates = updates)
+        }
+        return rows.firstOrNull()?.let { mapMapToUserProfile(it) }
+    }
+
+    // --- Schema Parsers & Payload Builders ---
+
+    fun parseCategorySpecifications(rawSpecs: Any?): List<SpecFieldSchema> {
+        val specMap = rawSpecs as? Map<*, *> ?: return emptyList()
+        val fields = mutableListOf<SpecFieldSchema>()
+        for ((rawKey, rawVal) in specMap) {
+            val key = rawKey?.toString()?.trim().orEmpty()
+            if (key.isEmpty()) continue
+            val prettyLabel = key.replace('_', ' ')
+                .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+
+            when (rawVal) {
+                is List<*> -> {
+                    val opts = rawVal.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() }
+                    if (opts.isNotEmpty()) {
+                        val fieldType = if (key.equals("features", ignoreCase = true)) {
+                            SpecFieldType.MULTI_SELECT
+                        } else {
+                            SpecFieldType.SELECT
+                        }
+                        fields.add(SpecFieldSchema(key = key, label = prettyLabel, type = fieldType, options = opts))
+                    }
+                }
+                is String -> {
+                    val type = when (rawVal.lowercase(Locale.US)) {
+                        "number" -> SpecFieldType.NUMBER
+                        "boolean" -> SpecFieldType.BOOLEAN
+                        else -> SpecFieldType.TEXT
+                    }
+                    fields.add(SpecFieldSchema(key = key, label = prettyLabel, type = type))
+                }
+                is Map<*, *> -> {
+                    val innerType = rawVal["type"]?.toString()?.lowercase(Locale.US) ?: "text"
+                    val innerLabel = rawVal["label"]?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: prettyLabel
+                    val opts = (rawVal["options"] as? List<*>)?.mapNotNull { it?.toString()?.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+                    val mappedType = when (innerType) {
+                        "select" -> if (opts.isNotEmpty()) SpecFieldType.SELECT else SpecFieldType.TEXT
+                        "number" -> SpecFieldType.NUMBER
+                        "boolean" -> SpecFieldType.BOOLEAN
+                        else -> SpecFieldType.TEXT
+                    }
+                    fields.add(SpecFieldSchema(key = key, label = innerLabel, type = mappedType, options = opts))
+                }
+            }
+        }
+        return fields
+    }
+
+    fun mapMapToRemoteCategory(map: Map<String, Any?>): RemoteCategory? {
+        val id = (map["id"] as? Number)?.toInt() ?: map["id"]?.toString()?.toDoubleOrNull()?.toInt() ?: return null
+        val parentId = (map["parent_id"] as? Number)?.toInt() ?: map["parent_id"]?.toString()?.toDoubleOrNull()?.toInt()
+        val name = map["name"]?.toString()?.trim().orEmpty()
+        if (name.isEmpty()) return null
+        val specs = parseCategorySpecifications(map["specifications"])
+        return RemoteCategory(id = id, parentId = parentId, name = name, specFields = specs)
+    }
+
+    fun mapMapToUserProfile(map: Map<String, Any?>): UserProfile {
+        val id = map["id"]?.toString().orEmpty()
+        val name = map["name"]?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: "Vibro Member"
+        val email = map["email"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val phone = map["phone_number"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val location = map["location"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val bio = map["bio"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val storeName = map["store_name"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val avatar = map["profile_image_url"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val isVerified = (map["is_verified"] as? Boolean) ?: false
+        val rating = (map["rating"] as? Number)?.toDouble()
+        val reviewCount = (map["review_count"] as? Number)?.toInt() ?: 0
+        val memberSince = map["member_since"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        return UserProfile(
+            id = id,
+            name = name,
+            email = email,
+            phoneNumber = phone,
+            location = location,
+            bio = bio,
+            storeName = storeName,
+            profileImageUrl = avatar,
+            isVerified = isVerified,
+            rating = rating,
+            reviewCount = reviewCount,
+            memberSince = memberSince
+        )
+    }
+
+    fun mapMapToNotification(map: Map<String, Any?>): AppNotification {
+        return AppNotification(
+            id = map["id"]?.toString().orEmpty(),
+            title = map["title"]?.toString()?.takeIf { it.isNotBlank() } ?: "Notification",
+            body = map["body"]?.toString().orEmpty(),
+            type = map["type"]?.toString() ?: "info",
+            link = map["link"]?.toString()?.takeIf { it != "null" },
+            isRead = (map["is_read"] as? Boolean) ?: false,
+            createdAt = map["created_at"]?.toString().orEmpty()
+        )
+    }
+
+    fun mapMapToReview(map: Map<String, Any?>, profileNameById: Map<String, String>): Review {
+        val sellerId = map["seller_id"]?.toString().orEmpty()
+        val authorId = map["author_id"]?.toString().orEmpty()
+        val sellerName = profileNameById[sellerId] ?: "Seller"
+        val reviewerName = profileNameById[authorId] ?: "Buyer"
+        val rating = (map["rating"] as? Number)?.toInt() ?: 5
+        val comment = map["comment"]?.toString().orEmpty()
+        val millis = parseIsoTimestampMillis(map["created_at"]?.toString()) ?: System.currentTimeMillis()
+        return Review(
+            id = map["id"]?.toString().orEmpty(),
+            sellerId = sellerId,
+            authorId = authorId,
+            sellerName = sellerName,
+            reviewerName = reviewerName,
+            rating = rating,
+            comment = comment,
+            timeAgo = formatRelativeTimeFromMillis(millis)
+        )
+    }
+
+    fun mapMapToProduct(
+        map: Map<String, Any?>,
+        categoryParentMap: Map<Int, Int?> = emptyMap(),
+        categoryNameMap: Map<Int, String> = emptyMap()
+    ): Product {
+        val id = map["id"]?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: UUID.randomUUID().toString()
+        val rawTitle = map["title"]?.toString()?.trim().orEmpty()
+        val title = rawTitle.ifBlank { "Untitled Listing" }
+
+        val numericPrice = when (val rawP = map["price"]) {
+            is Number -> rawP.toDouble()
+            else -> rawP?.toString()?.let { parseNumericPrice(it) }
+        }
+        val isNegotiable = (map["is_negotiable"] as? Boolean) ?: false
+        val formattedPrice = when {
+            numericPrice != null && numericPrice > 0.0 -> {
+                val base = if (numericPrice % 1.0 == 0.0) {
+                    String.format(Locale.US, "ETB %,d", numericPrice.toLong())
+                } else {
+                    String.format(Locale.US, "ETB %,.2f", numericPrice)
+                }
+                if (isNegotiable) "$base (Negotiable)" else base
+            }
+            numericPrice == 0.0 -> "Negotiable"
+            else -> formatDisplayPrice(map["price"]?.toString().orEmpty())
+        }
+
+        // Parse image_urls JSONB array cleanly
+        val parsedImageUrls = mutableListOf<String>()
+        when (val rawImgs = map["image_urls"]) {
+            is List<*> -> {
+                rawImgs.mapNotNull { it?.toString()?.trim() }
+                    .filter { it.isNotBlank() && it != "null" }
+                    .forEach { parsedImageUrls.add(normalizeStorageUrl(it)) }
+            }
+            is String -> {
+                val clean = rawImgs.trim().removePrefix("[").removeSuffix("]")
+                clean.split(",").map { it.trim().removeSurrounding("\"") }
+                    .filter { it.isNotBlank() && it != "null" }
+                    .forEach { parsedImageUrls.add(normalizeStorageUrl(it)) }
+            }
+        }
+        if (parsedImageUrls.isEmpty()) {
+            val single = map["image_url"]?.toString()?.trim()
+                ?: map["imageUrl"]?.toString()?.trim()
+            if (!single.isNullOrBlank() && single != "null") {
+                parsedImageUrls.add(normalizeStorageUrl(single))
+            }
+        }
+
+        val catInt = (map["category_id"] as? Number)?.toInt()
+            ?: map["category_id"]?.toString()?.toDoubleOrNull()?.toInt()
+            ?: 2
+        val categoryId = catInt.toString()
+
+        // Extract nested category & resolve root parent category ID
+        val nestedCategory = map["categories"] as? Map<*, *>
+        val resolvedCategoryName = nestedCategory?.get("name")?.toString()
+            ?: categoryNameMap[catInt]
+            ?: ""
+        val rootCatId = resolveRootCategoryId(catInt, categoryParentMap).toString()
+
+        // Extract nested seller profile
+        val nestedProfile = map["profiles"] as? Map<*, *>
+        val sellerId = map["user_id"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val rawSellerName = nestedProfile?.get("store_name")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            ?: nestedProfile?.get("name")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            ?: map["seller_name"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            ?: if (sellerId.isNotBlank() && sellerId == currentUserId) "You" else "Verified Seller"
+        val sellerAvatar = nestedProfile?.get("profile_image_url")?.toString()?.takeIf { it != "null" }.orEmpty()
+        val sellerVerified = (nestedProfile?.get("is_verified") as? Boolean) ?: false
+        val sellerRating = (nestedProfile?.get("rating") as? Number)?.toDouble()
+        val sellerReviewCount = (nestedProfile?.get("review_count") as? Number)?.toInt() ?: 0
+        val contactPhone = map["contact_phone_number"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            ?: nestedProfile?.get("phone_number")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            ?: ""
+
+        // Extract structured specifications JSONB
+        val specsMap = mutableMapOf<String, String>()
+        val rawSpecs = map["specifications"] as? Map<*, *>
+        rawSpecs?.forEach { (k, v) ->
+            val key = k?.toString()?.trim().orEmpty()
+            val value = when (v) {
+                is List<*> -> v.mapNotNull { it?.toString() }.joinToString(", ")
+                else -> v?.toString()?.trim().orEmpty()
+            }
+            if (key.isNotEmpty() && value.isNotEmpty() && value != "null") {
+                specsMap[key] = value
+            }
+        }
+
+        val condition = mapSupabaseConditionToDisplay(map["condition"]?.toString())
+        val location = map["location"]?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: "Addis Ababa"
+        val description = map["description"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val status = map["status"]?.toString()?.takeIf { it != "null" } ?: "active"
+        val boostLevel = (map["boost_level"] as? Number)?.toInt() ?: 0
+        val viewCount = (map["view_count"] as? Number)?.toInt() ?: 0
+
+        val createdAtStr = map["created_at"]?.toString()
+        val createdAtMillis = parseIsoTimestampMillis(createdAtStr) ?: System.currentTimeMillis()
+        val timeAgo = formatRelativeTimeFromMillis(createdAtMillis)
+
+        val primaryImage = parsedImageUrls.firstOrNull() ?: getFallbackImageUrl(rootCatId, title)
+        val isMine = sellerId.isNotBlank() && sellerId == currentUserId
+
+        return Product(
+            id = id,
+            title = title,
+            price = formattedPrice,
+            imageUrl = primaryImage,
+            imageUrls = parsedImageUrls.ifEmpty { listOf(primaryImage) },
+            numericPrice = numericPrice,
+            isNegotiable = isNegotiable,
+            location = location,
+            condition = condition,
+            description = description,
+            categoryId = categoryId,
+            categoryName = resolvedCategoryName,
+            parentCategoryId = rootCatId,
+            sellerId = sellerId,
+            sellerName = if (isMine) "You" else rawSellerName,
+            sellerAvatarUrl = sellerAvatar,
+            sellerVerified = sellerVerified,
+            sellerRating = sellerRating,
+            sellerReviewCount = sellerReviewCount,
+            contactPhone = contactPhone,
+            specifications = specsMap,
+            status = status,
+            boostLevel = boostLevel,
+            isPromoted = boostLevel > 0,
+            viewCount = viewCount,
+            timeAgo = timeAgo,
+            createdAt = createdAtMillis
+        )
+    }
+
+    private fun resolveRootCategoryId(catId: Int, parentMap: Map<Int, Int?>): Int {
+        var current = catId
+        var guard = 0
+        while (guard < 8) {
+            val parent = parentMap[current] ?: return current
+            current = parent
+            guard++
+        }
+        return current
+    }
+
+    private fun normalizeStorageUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://") ||
+            trimmed.startsWith("data:image") || trimmed.startsWith("file:/") || trimmed.startsWith("content:/")
+        ) {
+            return trimmed
+        }
+        val cleanSupabaseUrl = supabaseUrl.trim().removeSuffix("/")
+        if (cleanSupabaseUrl.isEmpty()) return trimmed
+        return when {
+            trimmed.startsWith("public/") -> "$cleanSupabaseUrl/storage/v1/object/$trimmed"
+            trimmed.contains("/") -> "$cleanSupabaseUrl/storage/v1/object/public/$trimmed"
+            else -> "$cleanSupabaseUrl/storage/v1/object/public/products/$trimmed"
+        }
+    }
+
+    /**
+     * Builds an exact PostgREST payload matching `public.products` column types and constraints.
+     */
+    fun buildSupabaseProductPayload(
+        userId: String,
+        title: String,
+        numericPrice: Double,
+        isNegotiable: Boolean,
+        categoryId: Int,
+        location: String,
+        displayCondition: String,
+        description: String,
+        imageUrls: List<String>,
+        specifications: Map<String, Any>,
+        contactPhone: String?,
+        status: String = "active",
+        boostLevel: Int = 0
+    ): Map<String, Any> {
+        val remoteImages = imageUrls
+            .map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+
+        val payload = mutableMapOf<String, Any>(
+            "user_id" to userId,
+            "title" to title.trim(),
+            "price" to numericPrice,
+            "is_negotiable" to isNegotiable,
+            "category_id" to categoryId,
+            "location" to location.trim(),
+            "condition" to mapConditionToSupabaseEnum(displayCondition),
+            "description" to description.trim(),
+            "image_urls" to remoteImages,
+            "specifications" to specifications,
+            "status" to status,
+            "boost_level" to boostLevel
+        )
+        if (!contactPhone.isNullOrBlank()) {
+            payload["contact_phone_number"] = contactPhone.trim()
+        }
+        return payload
     }
 
     private fun parseAuthError(errorJson: String): String {
@@ -624,398 +1221,39 @@ object NetworkManager {
             val error = jsonObject.optString("error")
             if (error.isNotEmpty()) return error
             "Authentication failed"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Authentication failed. Please check your credentials."
         }
     }
 
-    fun mapMapToProduct(map: Map<String, Any?>): Product {
-        var id = ""
-        val idKeys = listOf("id", "product_id", "ad_id", "item_id", "uid", "productid", "adid", "itemid")
-        for (k in map.keys) {
-            if (idKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    id = v
-                    break
-                }
-            }
-        }
-        if (id.isBlank()) {
-            id = java.util.UUID.randomUUID().toString()
-        }
-
-        var title = ""
-        val titleKeys = listOf("title", "name", "product_name", "productname", "item_name", "itemname", "ad_title", "adtitle")
-        for (k in map.keys) {
-            if (titleKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    title = v
-                    break
-                }
-            }
-        }
-        if (title.isBlank()) title = "Untitled Product"
-
-        var price = ""
-        val priceKeys = listOf("price", "cost", "rate", "amount", "price_etb", "price_birr", "priceetb", "pricebirr")
-        for (k in map.keys) {
-            if (priceKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    price = v
-                    break
-                }
-            }
-        }
-        if (price.isBlank()) price = "Negotiable"
-
-        var imageUrl = ""
-        val imgKeys = listOf("image_url", "imageUrl", "image", "img", "photo", "imageurl", "img_url", "imgurl", "picture", "image_link", "imagelink", "photourl", "photo_url")
-        for (k in map.keys) {
-            if (imgKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true) && !v.equals("undefined", ignoreCase = true)) {
-                    imageUrl = v
-                    break
-                }
-            }
-        }
-
-        // Resilient fuzzy search for image-related columns if no exact match found
-        if (imageUrl.isBlank()) {
-            for (k in map.keys) {
-                val kLower = k.lowercase()
-                if (kLower.contains("image") || kLower.contains("img") || kLower.contains("photo") || 
-                    kLower.contains("pic") || kLower.contains("thumb") || kLower.contains("url") || 
-                    kLower.contains("link") || kLower.contains("file")
-                ) {
-                    val v = map[k]?.toString()
-                    if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true) && !v.equals("undefined", ignoreCase = true)) {
-                        imageUrl = v
-                        android.util.Log.i("SupabaseService", "Dynamically matched image column '$k' with value: $imageUrl")
-                        break
-                    }
-                }
-            }
-        }
-
-        // Resilient dynamic value scanning for any URL or image extension as a final fallback
-        if (imageUrl.isBlank()) {
-            val skipKeys = listOf("id", "title", "name", "price", "description", "details", "desc", "location", "city", "condition", "status", "seller_name", "sellerName", "seller", "created_at", "createdAt")
-            for ((k, v) in map) {
-                if (v != null && !skipKeys.any { it.equals(k, ignoreCase = true) }) {
-                    val strVal = v.toString().trim()
-                    if (strVal.startsWith("http://") || strVal.startsWith("https://") ||
-                        strVal.endsWith(".jpg", ignoreCase = true) || strVal.endsWith(".jpeg", ignoreCase = true) ||
-                        strVal.endsWith(".png", ignoreCase = true) || strVal.endsWith(".webp", ignoreCase = true) ||
-                        strVal.contains("/storage/") || strVal.contains("/images/")
-                    ) {
-                        imageUrl = strVal
-                        android.util.Log.i("SupabaseService", "Parsed image URL from fuzzy raw scanning on column '$k': $imageUrl")
-                        break
-                    }
-                }
-            }
-        }
-
-        var location = ""
-        val locationKeys = listOf("location", "city", "area", "neighborhood", "address", "town", "region")
-        for (k in map.keys) {
-            if (locationKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    location = v
-                    break
-                }
-            }
-        }
-        if (location.isBlank()) location = "Addis Ababa"
-
-        var condition = ""
-        val conditionKeys = listOf("condition", "status", "state", "quality", "cond", "type")
-        for (k in map.keys) {
-            if (conditionKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    condition = v
-                    break
-                }
-            }
-        }
-        if (condition.isBlank()) condition = "New"
-
-        var description = ""
-        val descriptionKeys = listOf("description", "details", "desc", "about", "info", "body", "content")
-        for (k in map.keys) {
-            if (descriptionKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    description = v
-                    break
-                }
-            }
-        }
-        if (description.isBlank()) description = ""
-
-        var rawCategoryId = ""
-        val catKeys = listOf("category_id", "categoryId", "category", "categoryid", "cat_id", "catid", "class", "group", "type_id", "type")
-        for (k in map.keys) {
-            if (catKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    rawCategoryId = v
-                    break
-                }
-            }
-        }
-        if (rawCategoryId.contains(".")) {
-            rawCategoryId = rawCategoryId.substringBefore(".")
-        }
-
-        val catLower = rawCategoryId.lowercase().trim()
-        var categoryId = when {
-            catLower == "1" || catLower.contains("vehicle") || catLower.contains("car") || catLower.contains("motorcycle") || catLower.contains("truck") || catLower.contains("mote") -> "1"
-            catLower == "2" || catLower.contains("phone") || catLower.contains("mob") || catLower.contains("tablet") || catLower.contains("smartwatch") -> "2"
-            catLower == "3" || catLower.contains("property") || catLower.contains("home") || catLower.contains("rent") || catLower.contains("real") || catLower.contains("house") || catLower.contains("flat") || catLower.contains("land") -> "3"
-            catLower == "4" || catLower.contains("fashion") || catLower.contains("wear") || catLower.contains("cloth") || catLower.contains("shoe") || catLower.contains("apparel") || catLower.contains("bag") || catLower.contains("watch") || catLower.contains("jewelry") -> "4"
-            catLower == "5" || catLower.contains("furniture") || catLower.contains("chair") || catLower.contains("table") || catLower.contains("desk") || catLower.contains("sofa") || catLower.contains("appliance") || catLower.contains("bed") -> "5"
-            catLower == "6" || catLower.contains("electronic") || catLower.contains("tv") || catLower.contains("television") || catLower.contains("laptop") || catLower.contains("computer") || catLower.contains("camera") || catLower.contains("sound") -> "6"
-            catLower == "7" || catLower.contains("health") || catLower.contains("beauty") || catLower.contains("cosmetic") || catLower.contains("perfume") || catLower.contains("care") || catLower.contains("makeup") -> "7"
-            catLower == "8" || catLower.contains("service") || catLower.contains("repair") || catLower.contains("cleaning") || catLower.contains("transport") -> "8"
-            catLower == "9" || catLower.contains("job") || catLower.contains("hiring") || catLower.contains("work") || catLower.contains("vacancy") -> "9"
-            catLower == "10" || catLower.contains("pet") || catLower.contains("animal") || catLower.contains("dog") || catLower.contains("cat") -> "10"
-            catLower == "11" || catLower.contains("food") || catLower.contains("agriculture") || catLower.contains("farm") || catLower.contains("crop") || catLower.contains("seed") -> "11"
-            else -> ""
-        }
-
-        if (categoryId.isEmpty() || categoryId.toIntOrNull() == null || categoryId.toInt() < 1 || categoryId.toInt() > 11) {
-            categoryId = CategoryMapper.mapTitleToCategoryId(title, description)
-            android.util.Log.i("SupabaseService", "Auto-classified product '$title' with raw category '$rawCategoryId' into valid category ID: $categoryId")
-        }
-
-        var sellerName = ""
-        val sellerKeys = listOf("seller_name", "sellerName", "seller", "sellername", "user_name", "username")
-        for (k in map.keys) {
-            if (sellerKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    sellerName = v
-                    break
-                }
-            }
-        }
-        if (sellerName.isBlank()) sellerName = "Verified Seller"
-
-        var isPromoted = false
-        val promoKeys = listOf("is_promoted", "isPromoted", "promoted", "ispromoted")
-        for (k in map.keys) {
-            if (promoKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]
-                if (v is Boolean) {
-                    isPromoted = v
-                    break
-                } else if (v != null) {
-                    isPromoted = v.toString().toBoolean()
-                    break
-                }
-            }
-        }
-
-        var timeAgo = ""
-        val timeKeys = listOf("time_ago", "timeAgo", "created_at", "createdAt", "timeago", "time")
-        for (k in map.keys) {
-            if (timeKeys.any { it.equals(k, ignoreCase = true) }) {
-                val v = map[k]?.toString()
-                if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) {
-                    if (v.contains("-") && v.contains("T")) {
-                        timeAgo = "Just now"
-                    } else {
-                        timeAgo = v
-                    }
-                    break
-                }
-            }
-        }
-        if (timeAgo.isBlank()) timeAgo = "Just now"
-
-        var finalImageUrl = imageUrl.trim()
-        if (finalImageUrl.isNotEmpty() && 
-            !finalImageUrl.startsWith("http://") && 
-            !finalImageUrl.startsWith("https://") && 
-            !finalImageUrl.startsWith("data:image") &&
-            !finalImageUrl.startsWith("file:/") &&
-            !finalImageUrl.startsWith("content:/")
-        ) {
-            val cleanSupabaseUrl = supabaseUrl.trim().removeSuffix("/")
-            if (cleanSupabaseUrl.isNotEmpty()) {
-                finalImageUrl = if (finalImageUrl.contains("/")) {
-                    if (finalImageUrl.startsWith("public/")) {
-                        "$cleanSupabaseUrl/storage/v1/object/$finalImageUrl"
-                    } else {
-                        "$cleanSupabaseUrl/storage/v1/object/public/$finalImageUrl"
-                    }
-                } else {
-                    "$cleanSupabaseUrl/storage/v1/object/public/ads/$finalImageUrl"
-                }
-            }
-        }
-
-        return Product(
-            id = id,
-            title = title,
-            price = price,
-            imageUrl = finalImageUrl,
-            location = location,
-            condition = condition,
-            description = description,
-            categoryId = categoryId,
-            sellerName = sellerName,
-            isPromoted = isPromoted,
-            timeAgo = timeAgo
-        )
-    }
-
-    fun buildInsertPayload(prod: Product, keysSet: Set<String>): Map<String, Any> {
-        val payload = mutableMapOf<String, Any>()
-
-        // 1. Title/Name mapping
-        val titleKeys = listOf("title", "name", "product_name", "productname", "item_name", "itemname", "ad_title", "adtitle")
-        val finalTitleKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> titleKeys.any { it.equals(k, ignoreCase = true) } } ?: "title"
-        } else "title"
-        payload[finalTitleKey] = prod.title
-
-        // 2. Price mapping
-        val priceKeys = listOf("price", "cost", "rate", "amount", "price_etb", "price_birr", "priceetb", "pricebirr")
-        val finalPriceKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> priceKeys.any { it.equals(k, ignoreCase = true) } } ?: "price"
-        } else "price"
-        payload[finalPriceKey] = prod.price
-
-        // 3. Location mapping
-        val locationKeys = listOf("location", "city", "area", "neighborhood", "address", "town", "region")
-        val finalLocationKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> locationKeys.any { it.equals(k, ignoreCase = true) } } ?: "location"
-        } else "location"
-        payload[finalLocationKey] = prod.location
-
-        // 4. Condition mapping
-        val conditionKeys = listOf("condition", "status", "state", "quality", "cond", "type")
-        val finalConditionKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> conditionKeys.any { it.equals(k, ignoreCase = true) } } ?: "condition"
-        } else "condition"
-        payload[finalConditionKey] = prod.condition
-
-        // 5. Description mapping
-        val descriptionKeys = listOf("description", "details", "desc", "about", "info", "body", "content")
-        val finalDescriptionKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> descriptionKeys.any { it.equals(k, ignoreCase = true) } } ?: "description"
-        } else "description"
-        payload[finalDescriptionKey] = prod.description
-
-        // 6. ID mapping
-        val idKeys = listOf("id", "product_id", "ad_id", "item_id", "uid", "productid", "adid", "itemid")
-        val finalIdKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> idKeys.any { it.equals(k, ignoreCase = true) } } ?: "id"
-        } else "id"
-        payload[finalIdKey] = prod.id
-
-        // 7. Image mapping
-        val imgKeys = listOf("image_url", "imageUrl", "image", "img", "photo", "imageurl", "img_url", "imgurl", "picture", "image_link", "imagelink", "photourl", "photo_url")
-        val finalImgKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> imgKeys.any { it.equals(k, ignoreCase = true) } } ?: "image_url"
-        } else "image_url"
-        payload[finalImgKey] = prod.imageUrl
-
-        // 8. Category mapping
-        val catKeys = listOf("category_id", "categoryId", "category", "categoryid", "cat_id", "catid", "class", "group", "type_id", "type")
-        val finalCatKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> catKeys.any { it.equals(k, ignoreCase = true) } } ?: "category_id"
-        } else "category_id"
-        payload[finalCatKey] = prod.categoryId
-
-        // 9. Seller Name mapping
-        val sellerKeys = listOf("seller_name", "sellerName", "seller", "sellername", "owner", "user", "username", "user_name")
-        val finalSellerKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> sellerKeys.any { it.equals(k, ignoreCase = true) } } ?: "seller_name"
-        } else "seller_name"
-        payload[finalSellerKey] = prod.sellerName
-
-        // 10. Promoted mapping
-        val promoKeys = listOf("is_promoted", "isPromoted", "promoted", "promo", "featured", "is_featured", "isfeatured")
-        val finalPromoKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> promoKeys.any { it.equals(k, ignoreCase = true) } } ?: "is_promoted"
-        } else "is_promoted"
-        payload[finalPromoKey] = prod.isPromoted
-
-        // 11. Time Ago mapping
-        val timeKeys = listOf("time_ago", "timeAgo", "time", "date", "created_at", "createdat", "timestamp", "posted")
-        val finalTimeKey = if (keysSet.isNotEmpty()) {
-            keysSet.firstOrNull { k -> timeKeys.any { it.equals(k, ignoreCase = true) } } ?: "time_ago"
-        } else "time_ago"
-        payload[finalTimeKey] = prod.timeAgo
-
-        if (keysSet.isNotEmpty()) {
-            return payload.filter { keysSet.contains(it.key) }
-        }
-        return payload
-    }
-
     fun getFallbackImageUrl(categoryId: String, title: String): String {
-        val titleLower = title.lowercase()
-        val catLower = categoryId.lowercase().trim()
+        val titleLower = title.lowercase(Locale.US)
+        val catLower = categoryId.lowercase(Locale.US).trim()
         return when {
-            catLower == "1" || catLower.contains("vehicle") || catLower.contains("car") || catLower.contains("motorcycle") || catLower.contains("truck") || catLower.contains("mote") ||
-                    titleLower.contains("car") || titleLower.contains("toyota") || titleLower.contains("camry") || titleLower.contains("suzuki") || titleLower.contains("hyundai") || titleLower.contains("honda") || titleLower.contains("ford") || titleLower.contains("motor") || titleLower.contains("truck") || titleLower.contains("vehicle") || titleLower.contains("vitz") || titleLower.contains("corolla") || titleLower.contains("yaris") -> {
-                "https://images.unsplash.com/photo-1621007947382-bb3c3994e3fd?auto=format&fit=crop&w=600&q=80" // Vehicles
-            }
-            catLower == "2" || catLower.contains("phone") || catLower.contains("tech") || catLower.contains("electronic") || catLower.contains("smartwatch") || catLower.contains("tablet") || catLower.contains("laptop") || catLower.contains("computer") ||
-                    titleLower.contains("phone") || titleLower.contains("iphone") || titleLower.contains("samsung") || titleLower.contains("pixel") || titleLower.contains("galaxy") || titleLower.contains("laptop") || titleLower.contains("computer") || titleLower.contains("playstation") || titleLower.contains("ps5") || titleLower.contains("tv") || titleLower.contains("ipad") || titleLower.contains("macbook") || titleLower.contains("hp") || titleLower.contains("dell") || titleLower.contains("pro max") || titleLower.contains("redmi") || titleLower.contains("infinix") || titleLower.contains("tecno") -> {
-                "https://images.unsplash.com/photo-1632661674596-df8be070a5c5?auto=format&fit=crop&w=600&q=80" // Phones / Electronics
-            }
-            catLower == "3" || catLower.contains("property") || catLower.contains("home") || catLower.contains("rent") || catLower.contains("real") || catLower.contains("house") || catLower.contains("flat") || catLower.contains("land") ||
-                    titleLower.contains("house") || titleLower.contains("flat") || titleLower.contains("rent") || titleLower.contains("apartment") || titleLower.contains("condo") || titleLower.contains("property") || titleLower.contains("bole") || titleLower.contains("villa") || titleLower.contains("studio") -> {
-                "https://images.unsplash.com/photo-1554995207-c18c203602cb?auto=format&fit=crop&w=600&q=80" // Property
-            }
-            catLower == "4" || catLower.contains("fashion") || catLower.contains("wear") || catLower.contains("cloth") || catLower.contains("shoe") || catLower.contains("apparel") || catLower.contains("bag") || catLower.contains("watch") || catLower.contains("jewelry") ||
-                    titleLower.contains("shirt") || titleLower.contains("dress") || titleLower.contains("sneaker") || titleLower.contains("shoe") || titleLower.contains("cloth") || titleLower.contains("pant") || titleLower.contains("jacket") || titleLower.contains("t-shirt") || titleLower.contains("boots") || titleLower.contains("shoes") || titleLower.contains("bag") || titleLower.contains("watch") || titleLower.contains("jewelry") || titleLower.contains("kicks") -> {
-                "https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=600&q=80" // Fashion / Sneakers
-            }
-            catLower == "5" || catLower.contains("furniture") || catLower.contains("chair") || catLower.contains("table") || catLower.contains("desk") || catLower.contains("sofa") || catLower.contains("appliance") || catLower.contains("bed") ||
-                    titleLower.contains("sofa") || titleLower.contains("chair") || titleLower.contains("table") || titleLower.contains("desk") || titleLower.contains("furniture") || titleLower.contains("bed") || titleLower.contains("cabinet") || titleLower.contains("wardrobe") || titleLower.contains("couch") || titleLower.contains("dining") -> {
-                "https://images.unsplash.com/photo-1538688525198-9b88f6f53126?auto=format&fit=crop&w=600&q=80" // Furniture
-            }
-            catLower == "6" || catLower.contains("electronic") || catLower.contains("tv") || catLower.contains("television") || catLower.contains("laptop") || catLower.contains("computer") || catLower.contains("sound") ||
-                    titleLower.contains("tv") || titleLower.contains("laptop") || titleLower.contains("macbook") || titleLower.contains("computer") || titleLower.contains("speaker") || titleLower.contains("camera") || titleLower.contains("monitor") -> {
-                "https://images.unsplash.com/photo-1588508065123-287b28e013da?auto=format&fit=crop&w=600&q=80" // Electronics
-            }
-            catLower == "7" || catLower.contains("health") || catLower.contains("beauty") || catLower.contains("cosmetic") || catLower.contains("perfume") || catLower.contains("makeup") -> {
-                "https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?auto=format&fit=crop&w=600&q=80" // Health & Beauty
-            }
-            catLower == "8" || catLower.contains("service") || catLower.contains("repair") || catLower.contains("cleaning") || catLower.contains("transport") -> {
-                "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=600&q=80" // Services
-            }
-            catLower == "9" || catLower.contains("job") || catLower.contains("work") || catLower.contains("vacancy") -> {
-                "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=600&q=80" // Jobs
-            }
-            catLower == "10" || catLower.contains("pet") || catLower.contains("animal") || catLower.contains("dog") || catLower.contains("cat") -> {
-                "https://images.unsplash.com/photo-1450778869180-41d0601e046e?auto=format&fit=crop&w=600&q=80" // Animals & Pets
-            }
-            catLower == "11" || catLower.contains("food") || catLower.contains("agriculture") || catLower.contains("farm") || catLower.contains("crop") -> {
-                "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=600&q=80" // Agriculture & Food
-            }
-            else -> {
-                val options = listOf(
-                    "https://images.unsplash.com/photo-1621007947382-bb3c3994e3fd?auto=format&fit=crop&w=600&q=80",
-                    "https://images.unsplash.com/photo-1632661674596-df8be070a5c5?auto=format&fit=crop&w=600&q=80",
-                    "https://images.unsplash.com/photo-1554995207-c18c203602cb?auto=format&fit=crop&w=600&q=80",
-                    "https://images.unsplash.com/photo-1538688525198-9b88f6f53126?auto=format&fit=crop&w=600&q=80"
-                )
-                val index = Math.abs(title.hashCode()) % options.size
-                options[index]
-            }
+            catLower == "1" || titleLower.contains("car") || titleLower.contains("toyota") || titleLower.contains("camry") || titleLower.contains("suzuki") || titleLower.contains("hyundai") ->
+                "https://images.unsplash.com/photo-1621007947382-bb3c3994e3fd?auto=format&fit=crop&w=600&q=80"
+            catLower == "55" || catLower == "2" || titleLower.contains("phone") || titleLower.contains("iphone") || titleLower.contains("samsung") ->
+                "https://images.unsplash.com/photo-1632661674596-df8be070a5c5?auto=format&fit=crop&w=600&q=80"
+            catLower == "36" || catLower == "3" || titleLower.contains("house") || titleLower.contains("flat") || titleLower.contains("apartment") ->
+                "https://images.unsplash.com/photo-1554995207-c18c203602cb?auto=format&fit=crop&w=600&q=80"
+            catLower == "120" || catLower == "4" || titleLower.contains("shoe") || titleLower.contains("sneaker") || titleLower.contains("dress") ->
+                "https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=600&q=80"
+            catLower == "87" || catLower == "469" || catLower == "5" || titleLower.contains("sofa") || titleLower.contains("chair") || titleLower.contains("table") ->
+                "https://images.unsplash.com/photo-1538688525198-9b88f6f53126?auto=format&fit=crop&w=600&q=80"
+            catLower == "54" || catLower == "6" || titleLower.contains("tv") || titleLower.contains("laptop") || titleLower.contains("ps5") ->
+                "https://images.unsplash.com/photo-1588508065123-287b28e013da?auto=format&fit=crop&w=600&q=80"
+            catLower == "143" || catLower == "491" || catLower == "7" ->
+                "https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?auto=format&fit=crop&w=600&q=80"
+            catLower == "174" || catLower == "8" ->
+                "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=600&q=80"
+            catLower == "163" || catLower == "9" ->
+                "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=600&q=80"
+            catLower == "187" || catLower == "10" ->
+                "https://images.unsplash.com/photo-1450778869180-41d0601e046e?auto=format&fit=crop&w=600&q=80"
+            catLower == "416" || catLower == "499" || catLower == "11" ->
+                "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=600&q=80"
+            else ->
+                "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80"
         }
     }
 }

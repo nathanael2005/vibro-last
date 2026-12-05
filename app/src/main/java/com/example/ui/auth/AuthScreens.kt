@@ -1,8 +1,6 @@
 package com.example.ui.auth
 
-import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,16 +20,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.NetworkManager
+import com.example.model.ethiopianCities
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun SplashScreen(onNavigationNext: () -> Unit) {
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(2200)
+        NetworkManager.ensureValidSession()
+        kotlinx.coroutines.delay(1400)
         onNavigationNext()
     }
 
@@ -41,8 +44,8 @@ fun SplashScreen(onNavigationNext: () -> Unit) {
             .background(
                 androidx.compose.ui.graphics.Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF1E293B), // Slate 800
-                        Color(0xFF0F172A)  // Slate 900
+                        Color(0xFF1E293B),
+                        Color(0xFF0F172A)
                     )
                 )
             ),
@@ -89,7 +92,7 @@ fun SplashScreen(onNavigationNext: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Loading amazing deals...",
+                text = "Syncing live marketplace...",
                 fontSize = 12.sp,
                 color = Color.White.copy(alpha = 0.5f)
             )
@@ -103,22 +106,22 @@ fun WelcomeOnboardingScreen(
     onSkip: () -> Unit
 ) {
     var currentPage by remember { mutableStateOf(0) }
-    
+
     val onboardingData = listOf(
         Triple(
             Icons.Default.Storefront,
             "Buy & Sell Direct",
-            "Instantly post your vehicles, smartphones, properties, or fashion. Connect directly with direct local buyers in Addis Ababa, Hawassa, and beyond."
+            "Instantly post your vehicles, smartphones, properties, or fashion. Connect directly with verified local buyers across Ethiopia."
         ),
         Triple(
             Icons.Default.FlashOn,
-            "Premium Booster Tiers",
-            "Get up to 10x more exposure! Upgrade your listings to Silver or Diamond booster tiers for high visibility on the search feed."
+            "Boost Exposure",
+            "Get up to 10x more views! Upgrade your listings with boost packages for top placement on the live feed."
         ),
         Triple(
             Icons.Default.Forum,
             "Direct Secure Chats",
-            "Negotiate prices and secure details safely with the built-in real-time seller and buyer messaging. No shared phone number needed."
+            "Negotiate prices and arrange safe meetups with real-time buyer and seller messaging synced to the cloud."
         )
     )
 
@@ -132,11 +135,7 @@ fun WelcomeOnboardingScreen(
                 horizontalArrangement = Arrangement.End
             ) {
                 TextButton(onClick = onSkip) {
-                    Text(
-                        text = "Skip",
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Text("Skip", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -219,11 +218,7 @@ fun WelcomeOnboardingScreen(
 
                 Button(
                     onClick = {
-                        if (currentPage < 2) {
-                            currentPage++
-                        } else {
-                            onGetStarted()
-                        }
+                        if (currentPage < 2) currentPage++ else onGetStarted()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -244,16 +239,18 @@ fun WelcomeOnboardingScreen(
 
 @Composable
 fun LoginScreen(
-    onLoginSuccess: (email: String, password: String, name: String, city: String) -> Unit,
+    onLoginSuccess: (userId: String, email: String, name: String, city: String) -> Unit,
     onSkip: () -> Unit
 ) {
     var isSignUpMode by remember { mutableStateOf(false) }
-    
+
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf("Addis Ababa, Bole") }
-    
+    var city by remember { mutableStateOf("Addis Ababa") }
+    var inlineError by remember { mutableStateOf<String?>(null) }
+
     var isLoading by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -280,14 +277,14 @@ fun LoginScreen(
                     Icon(Icons.Default.Close, contentDescription = "Cancel")
                 }
                 TextButton(onClick = onSkip) {
-                    Text("Skip to Guest", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Browse as Guest", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 24.dp)
+                    .padding(vertical = 20.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -322,12 +319,12 @@ fun LoginScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = if (isSignUpMode) 
-                        "Join Vibro to post ads, manage offers, and chat securely." 
-                        else "Sign in to list items, sync chats, and boost exposure.",
+                    text = if (isSignUpMode)
+                        "Join Vibro to publish public listings, chat with buyers, and save favorites."
+                    else "Sign in to publish ads publicly, sync chats, and manage your listings.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(bottom = 28.dp)
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(bottom = 24.dp)
                 )
 
                 Card(
@@ -338,48 +335,59 @@ fun LoginScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         if (isSignUpMode) {
                             OutlinedTextField(
                                 value = name,
-                                onValueChange = { name = it },
-                                label = { Text("Your Full Name") },
+                                onValueChange = { name = it; inlineError = null },
+                                label = { Text("Full Name") },
                                 leadingIcon = { Icon(Icons.Default.Person, null) },
                                 modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
                             )
                         }
 
                         OutlinedTextField(
                             value = email,
-                            onValueChange = { email = it },
+                            onValueChange = { email = it; inlineError = null },
                             label = { Text("Email Address") },
                             leadingIcon = { Icon(Icons.Default.Email, null) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
                         )
 
                         OutlinedTextField(
                             value = password,
-                            onValueChange = { password = it },
+                            onValueChange = { password = it; inlineError = null },
                             label = { Text("Password (Min 6 Characters)") },
                             leadingIcon = { Icon(Icons.Default.Lock, null) },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
                         )
 
                         if (isSignUpMode) {
                             var showCityDropdown by remember { mutableStateOf(false) }
-                            val cities = listOf("Addis Ababa", "Hawassa", "Adama", "Bahir Dar", "Dire Dawa")
-                            
+
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = city,
-                                    onValueChange = { city = it },
-                                    label = { Text("Your Location / City") },
+                                    onValueChange = {},
+                                    label = { Text("Your City") },
                                     leadingIcon = { Icon(Icons.Default.LocationOn, null) },
                                     trailingIcon = {
                                         IconButton(onClick = { showCityDropdown = true }) {
@@ -387,21 +395,43 @@ fun LoginScreen(
                                         }
                                     },
                                     readOnly = true,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 DropdownMenu(
                                     expanded = showCityDropdown,
                                     onDismissRequest = { showCityDropdown = false }
                                 ) {
-                                    cities.forEach { choice ->
+                                    ethiopianCities.forEach { choice ->
                                         DropdownMenuItem(
-                                            text = { Text(choice) },
+                                            text = { Text(choice.name) },
                                             onClick = {
-                                                city = choice
+                                                city = choice.name
                                                 showCityDropdown = false
                                             }
                                         )
                                     }
+                                }
+                            }
+                        }
+
+                        if (!inlineError.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = inlineError!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
                                 }
                             }
                         }
@@ -412,135 +442,61 @@ fun LoginScreen(
 
                 Button(
                     onClick = {
-                        if (email.trim().isEmpty() || password.trim().isEmpty()) {
-                            Toast.makeText(context, "Please fill in all core fields", Toast.LENGTH_SHORT).show()
+                        val cleanEmail = email.trim().lowercase(Locale.US)
+                        val cleanName = name.trim()
+                        val cleanCity = city.trim()
+
+                        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+                            inlineError = "Please enter a valid email address."
                             return@Button
                         }
                         if (password.length < 6) {
-                            Toast.makeText(context, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show()
+                            inlineError = "Password must be at least 6 characters."
                             return@Button
                         }
-                        if (isSignUpMode && name.trim().isEmpty()) {
-                            Toast.makeText(context, "Please enter your name", Toast.LENGTH_SHORT).show()
+                        if (isSignUpMode && cleanName.isEmpty()) {
+                            inlineError = "Please enter your full name."
+                            return@Button
+                        }
+                        if (!NetworkManager.isSupabaseConfigured) {
+                            inlineError = "Supabase backend is not configured."
                             return@Button
                         }
 
                         coroutineScope.launch {
                             isLoading = true
+                            inlineError = null
                             try {
-                                val fallbackPrefs = context.getSharedPreferences("vibro_auth_fallback", Context.MODE_PRIVATE)
-                                if (!fallbackPrefs.contains("user_pass_nathanaeleshetu8901@gmail.com")) {
-                                    fallbackPrefs.edit()
-                                        .putString("user_pass_nathanaeleshetu8901@gmail.com", "123456")
-                                        .putString("user_name_nathanaeleshetu8901@gmail.com", "Nathanael Eshetu")
-                                        .putString("user_city_nathanaeleshetu8901@gmail.com", "Addis Ababa")
-                                        .apply()
-                                }
-
-                                if (NetworkManager.isSupabaseConfigured) {
-                                    if (isSignUpMode) {
-                                        try {
-                                            val response = NetworkManager.signUpWithEmail(email, password, name, city)
-                                            fallbackPrefs.edit()
-                                                .putString("user_pass_$email", password)
-                                                .putString("user_name_$email", name)
-                                                .putString("user_city_$email", city)
-                                                .apply()
-                                            
-                                            isLoading = false
-                                            onLoginSuccess(email, password, name, city)
-                                            Toast.makeText(context, "Welcome to Vibro, $name! Account created.", Toast.LENGTH_LONG).show()
-                                        } catch (e: Exception) {
-                                            val isConnError = e is java.io.IOException || e.message?.contains("Unable to resolve host", ignoreCase = true) == true || e.message?.contains("connect", ignoreCase = true) == true || e.message?.contains("unavailable", ignoreCase = true) == true
-                                            if (isConnError) {
-                                                if (fallbackPrefs.contains("user_pass_$email")) {
-                                                    throw Exception("Account already exists locally. Offline mode cannot overwrite. Please connect to the internet.")
-                                                }
-                                                fallbackPrefs.edit()
-                                                    .putString("user_pass_$email", password)
-                                                    .putString("user_name_$email", name)
-                                                    .putString("user_city_$email", city)
-                                                    .apply()
-                                                isLoading = false
-                                                onLoginSuccess(email, password, name, city)
-                                                Toast.makeText(context, "Account created locally (offline fallback)! Welcome, $name.", Toast.LENGTH_LONG).show()
-                                            } else {
-                                                throw e
-                                            }
-                                        }
+                                if (isSignUpMode) {
+                                    val resp = NetworkManager.signUpWithEmail(cleanEmail, password, cleanName, cleanCity)
+                                    val uid = resp.user?.id.orEmpty()
+                                    if (resp.accessToken.isNullOrBlank()) {
+                                        isLoading = false
+                                        inlineError = "Account created! Please confirm your email address, then sign in."
+                                        isSignUpMode = false
                                     } else {
-                                        try {
-                                            val response = NetworkManager.signInWithEmail(email, password)
-                                            val metaName = response.user?.userMetadata?.name ?: email.substringBefore("@")
-                                            val metaCity = response.user?.userMetadata?.city ?: "Addis Ababa"
-                                            
-                                            fallbackPrefs.edit()
-                                                .putString("user_pass_$email", password)
-                                                .putString("user_name_$email", metaName)
-                                                .putString("user_city_$email", metaCity)
-                                                .apply()
-                                            
-                                            isLoading = false
-                                            onLoginSuccess(email, password, metaName, metaCity)
-                                            Toast.makeText(context, "Welcome back, $metaName!", Toast.LENGTH_LONG).show()
-                                        } catch (e: Exception) {
-                                            val isConnError = e is java.io.IOException || e.message?.contains("Unable to resolve host", ignoreCase = true) == true || e.message?.contains("connect", ignoreCase = true) == true || e.message?.contains("unavailable", ignoreCase = true) == true
-                                            if (isConnError && fallbackPrefs.contains("user_pass_$email")) {
-                                                val savedPass = fallbackPrefs.getString("user_pass_$email", "")
-                                                if (savedPass != password) {
-                                                    throw Exception("Incorrect password (offline verification).")
-                                                }
-                                                val storedName = fallbackPrefs.getString("user_name_$email", "Guest") ?: "Guest"
-                                                val storedCity = fallbackPrefs.getString("user_city_$email", "Addis Ababa") ?: "Addis Ababa"
-                                                isLoading = false
-                                                onLoginSuccess(email, password, storedName, storedCity)
-                                                Toast.makeText(context, "Logged in via offline mode. Welcome back, $storedName!", Toast.LENGTH_LONG).show()
-                                            } else {
-                                                throw e
-                                            }
-                                        }
+                                        isLoading = false
+                                        onLoginSuccess(uid, cleanEmail, cleanName, cleanCity)
+                                        Toast.makeText(context, "Welcome to Vibro, $cleanName!", Toast.LENGTH_LONG).show()
                                     }
                                 } else {
-                                    if (isSignUpMode) {
-                                        if (fallbackPrefs.contains("user_pass_$email")) {
-                                            isLoading = false
-                                            Toast.makeText(context, "Email is already registered locally.", Toast.LENGTH_LONG).show()
-                                            return@launch
-                                        }
-                                        fallbackPrefs.edit()
-                                            .putString("user_pass_$email", password)
-                                            .putString("user_name_$email", name)
-                                            .putString("user_city_$email", city)
-                                            .apply()
-                                        
-                                        isLoading = false
-                                        onLoginSuccess(email, password, name, city)
-                                        Toast.makeText(context, "Account created locally! Welcome, $name.", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        if (!fallbackPrefs.contains("user_pass_$email")) {
-                                            isLoading = false
-                                            Toast.makeText(context, "No account found with this email. Please sign up register.", Toast.LENGTH_LONG).show()
-                                            return@launch
-                                        }
-                                        val savedPass = fallbackPrefs.getString("user_pass_$email", "")
-                                        if (savedPass != password) {
-                                            isLoading = false
-                                            Toast.makeText(context, "Incorrect password. Please try again.", Toast.LENGTH_LONG).show()
-                                            return@launch
-                                        }
-                                        val storedName = fallbackPrefs.getString("user_name_$email", "Guest") ?: "Guest"
-                                        val storedCity = fallbackPrefs.getString("user_city_$email", "Addis Ababa") ?: "Addis Ababa"
-                                        
-                                        isLoading = false
-                                        onLoginSuccess(email, password, storedName, storedCity)
-                                        Toast.makeText(context, "Successfully logged in! Welcome back, $storedName.", Toast.LENGTH_LONG).show()
-                                    }
+                                    val resp = NetworkManager.signInWithEmail(cleanEmail, password)
+                                    val uid = resp.user?.id.orEmpty()
+                                    val profile = if (uid.isNotBlank()) NetworkManager.fetchUserProfile(uid) else null
+                                    val resolvedName = profile?.name?.takeIf { it.isNotBlank() }
+                                        ?: resp.user?.userMetadata?.name
+                                        ?: cleanEmail.substringBefore("@")
+                                    val resolvedCity = profile?.location?.takeIf { it.isNotBlank() }
+                                        ?: resp.user?.userMetadata?.city
+                                        ?: "Addis Ababa"
+
+                                    isLoading = false
+                                    onLoginSuccess(uid, cleanEmail, resolvedName, resolvedCity)
+                                    Toast.makeText(context, "Welcome back, $resolvedName!", Toast.LENGTH_SHORT).show()
                                 }
                             } catch (e: Exception) {
                                 isLoading = false
-                                val displayError = e.message ?: "Authentication failed"
-                                android.util.Log.e("LoginScreen", "Auth error: $displayError", e)
-                                Toast.makeText(context, displayError, Toast.LENGTH_LONG).show()
+                                inlineError = e.message ?: "Authentication failed. Please try again."
                             }
                         }
                     },
@@ -558,7 +514,7 @@ fun LoginScreen(
                         )
                     } else {
                         Text(
-                            text = if (isSignUpMode) "Register & Start Deals" else "Sign In Now",
+                            text = if (isSignUpMode) "Create Account" else "Sign In",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -571,12 +527,15 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 TextButton(
-                    onClick = { isSignUpMode = !isSignUpMode }
+                    onClick = {
+                        isSignUpMode = !isSignUpMode
+                        inlineError = null
+                    }
                 ) {
                     Text(
-                        text = if (isSignUpMode) 
-                            "Already have an account? Sign In" 
-                            else "Don't have an account? Create one now",
+                        text = if (isSignUpMode)
+                            "Already have an account? Sign In"
+                        else "Don't have an account? Create one now",
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )

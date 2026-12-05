@@ -55,23 +55,57 @@ import com.example.ui.components.ProductGridCard
 fun HomeScreenContent(
     products: List<Product>,
     savedProductIds: List<String>,
+    remoteCategories: List<com.example.model.RemoteCategory> = emptyList(),
+    notifications: List<com.example.model.AppNotification> = emptyList(),
+    isSyncing: Boolean = false,
+    onMarkNotificationRead: (String) -> Unit = {},
+    onMarkAllNotificationsRead: () -> Unit = {},
+    onFavoriteToggle: (String) -> Unit = {},
     onProductClick: (String) -> Unit,
     onRefreshFeed: () -> Unit,
     onSearchClick: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedSort by remember { mutableStateOf("Featured") }
     var showConnectionDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
     var showCitySelectorHome by remember { mutableStateOf(false) }
     var selectedCityHomeFilter by remember { mutableStateOf("Ethiopia (All)") }
     var isGridView by remember { mutableStateOf(true) }
     var citySearchQuery by remember { mutableStateOf("") }
 
-    val filteredProducts = remember(products, selectedCategoryId, selectedCityHomeFilter) {
-        products.filter { product ->
-            val matchesCategory = selectedCategoryId == null || product.categoryId == selectedCategoryId
+    val unreadNotificationsCount = remember(notifications) { notifications.count { !it.isRead } }
+    val topCategories = remember(remoteCategories) {
+        val roots = remoteCategories.filter { it.parentId == null }
+        if (roots.isNotEmpty()) {
+            roots.map { com.example.model.categoryStyleForName(it.id.toString(), it.name) }
+        } else {
+            mockCategories
+        }
+    }
+
+    androidx.activity.compose.BackHandler(
+        enabled = selectedCategoryId != null || selectedCityHomeFilter != "Ethiopia (All)"
+    ) {
+        selectedCategoryId = null
+        selectedCityHomeFilter = "Ethiopia (All)"
+    }
+
+    val filteredProducts = remember(products, selectedCategoryId, selectedCityHomeFilter, selectedSort) {
+        val base = products.filter { product ->
+            val isVisiblePublic = product.status.equals("active", ignoreCase = true) || product.sellerName == "You"
+            val matchesCategory = selectedCategoryId == null ||
+                product.categoryId == selectedCategoryId ||
+                product.parentCategoryId == selectedCategoryId
             val matchesCity = if (selectedCityHomeFilter == "Ethiopia (All)") true else product.location.contains(selectedCityHomeFilter, ignoreCase = true)
-            matchesCategory && matchesCity
+            isVisiblePublic && matchesCategory && matchesCity
+        }
+        when (selectedSort) {
+            "Newest" -> base.sortedByDescending { it.createdAt }
+            "Price: Low" -> base.sortedBy { it.numericPrice ?: com.example.model.parseNumericPrice(it.price) }
+            "Price: High" -> base.sortedByDescending { it.numericPrice ?: com.example.model.parseNumericPrice(it.price) }
+            else -> base.sortedWith(compareByDescending<Product> { it.boostLevel }.thenByDescending { it.createdAt })
         }
     }
 
@@ -108,6 +142,8 @@ fun HomeScreenContent(
                 val delta = available.y
                 if (delta < -12f && isTopBarVisible) {
                     isTopBarVisible = false
+                } else if (delta > 12f && !isTopBarVisible) {
+                    isTopBarVisible = true
                 }
                 return Offset.Zero
             }
@@ -223,7 +259,7 @@ fun HomeScreenContent(
 
                                 Box {
                                     IconButton(
-                                        onClick = { /* Alerts */ },
+                                        onClick = { showNotificationsDialog = true },
                                         modifier = Modifier
                                             .size(36.dp)
                                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
@@ -235,13 +271,15 @@ fun HomeScreenContent(
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .background(Color.Red, CircleShape)
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = (-2).dp, y = 2.dp)
-                                    )
+                                    if (unreadNotificationsCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .background(Color.Red, CircleShape)
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = (-2).dp, y = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -455,7 +493,7 @@ fun HomeScreenContent(
                         )
                     }
 
-                    items(mockCategories) { cat ->
+                    items(topCategories) { cat ->
                         CategoryChip(
                             name = cat.name,
                             icon = cat.icon,
@@ -471,6 +509,45 @@ fun HomeScreenContent(
 
         // --- Main Feed Scrollable Area ---
         Column(modifier = Modifier.weight(1f)) {
+            if (isSyncing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
+            if (NetworkManager.syncErrorMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRefreshFeed() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Offline / Sync issue. Tap to retry.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            // Quick Sort Pills
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(listOf("Featured", "Newest", "Price: Low", "Price: High")) { sortOption ->
+                    FilterChip(
+                        selected = selectedSort == sortOption,
+                        onClick = { selectedSort = sortOption },
+                        label = { Text(sortOption, fontSize = 11.sp) },
+                        modifier = Modifier.height(30.dp)
+                    )
+                }
+            }
             // Section Header: Feed Title + Item Count + Layout Switcher
             Row(
                 modifier = Modifier
@@ -612,13 +689,7 @@ fun HomeScreenContent(
                             product = item,
                             onClick = { onProductClick(item.id) },
                             isSaved = isSaved,
-                            onSaveToggle = {
-                                if (isSaved) {
-                                    (savedProductIds as? MutableList)?.remove(item.id)
-                                } else {
-                                    (savedProductIds as? MutableList)?.add(item.id)
-                                }
-                            }
+                            onSaveToggle = { onFavoriteToggle(item.id) }
                         )
                     }
                 }
@@ -648,8 +719,13 @@ fun HomeScreenContent(
                                         .size(90.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                 ) {
+                                    val thumbCtx = LocalContext.current
                                     coil.compose.AsyncImage(
-                                        model = item.imageUrl,
+                                        model = coil.request.ImageRequest.Builder(thumbCtx)
+                                            .data(com.example.util.getThumbnailUrl(item.imageUrl))
+                                            .size(270, 270)
+                                            .crossfade(true)
+                                            .build(),
                                         contentDescription = item.title,
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
@@ -1062,6 +1138,102 @@ fun HomeScreenContent(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Reset to Env Defaults")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNotificationsDialog) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showNotificationsDialog = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showNotificationsDialog = false }
+                    ),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.7f)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(20.dp)
+                            .navigationBarsPadding()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Notifications", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Row {
+                                if (unreadNotificationsCount > 0) {
+                                    TextButton(onClick = onMarkAllNotificationsRead) {
+                                        Text("Mark all read", fontSize = 12.sp)
+                                    }
+                                }
+                                IconButton(onClick = { showNotificationsDialog = false }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close")
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (notifications.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Text("You're all caught up! No notifications yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(notifications, key = { it.id }) { notif ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (notif.isRead) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onMarkNotificationRead(notif.id) }
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(notif.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                if (!notif.isRead) {
+                                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(notif.body, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

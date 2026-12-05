@@ -82,8 +82,13 @@ fun SavedScreenContent(
                             modifier = Modifier.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val thumbContext = androidx.compose.ui.platform.LocalContext.current
                             AsyncImage(
-                                model = prod.imageUrl,
+                                model = coil.request.ImageRequest.Builder(thumbContext)
+                                    .data(com.example.util.getThumbnailUrl(prod.imageUrl))
+                                    .size(240, 240)
+                                    .crossfade(true)
+                                    .build(),
                                 contentDescription = prod.title,
                                 modifier = Modifier.size(80.dp).clip(RoundedCornerShape(8.dp)),
                                 contentScale = ContentScale.Crop,

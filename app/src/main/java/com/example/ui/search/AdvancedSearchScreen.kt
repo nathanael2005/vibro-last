@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,13 +74,15 @@ fun AdvancedSearchScreen(
                     prod.description.contains(activeSearch, ignoreCase = true)
 
             val matchesCategory = selectedCategoryName == "All Categories" ||
-                    mockCategories.find { it.id == prod.categoryId }?.name == selectedCategoryName
+                    mockCategories.find { it.id == prod.categoryId || it.id == prod.parentCategoryId }?.name == selectedCategoryName ||
+                    prod.categoryName.contains(selectedCategoryName, ignoreCase = true)
 
             val matchesCity = selectedCityName == "All Cities" ||
                     prod.location.contains(selectedCityName, ignoreCase = true)
 
             val matchesCondition = selectedCondition == "All" ||
-                    prod.condition.equals(selectedCondition, ignoreCase = true)
+                    prod.condition.contains(selectedCondition, ignoreCase = true) ||
+                    selectedCondition.contains(prod.condition, ignoreCase = true)
 
             val rawPrice = prod.price.replace("[^\\d.]".toRegex(), "").toDoubleOrNull() ?: 0.0
             val minP = minPriceText.toDoubleOrNull() ?: 0.0
@@ -92,7 +95,7 @@ fun AdvancedSearchScreen(
         list = when (selectedSort) {
             "Price: Low to High" -> list.sortedBy { it.price.replace("[^\\d.]".toRegex(), "").toDoubleOrNull() ?: 0.0 }
             "Price: High to Low" -> list.sortedByDescending { it.price.replace("[^\\d.]".toRegex(), "").toDoubleOrNull() ?: 0.0 }
-            "Newest" -> list.sortedByDescending { it.id.toIntOrNull() ?: 0 }
+            "Newest" -> list.sortedByDescending { it.createdAt }
             else -> list
         }
         list
@@ -523,8 +526,13 @@ fun AdvancedSearchScreen(
                                         .size(80.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                 ) {
+                                    val thumbCtx = LocalContext.current
                                     AsyncImage(
-                                        model = item.imageUrl,
+                                        model = coil.request.ImageRequest.Builder(thumbCtx)
+                                            .data(com.example.util.getThumbnailUrl(item.imageUrl))
+                                            .size(240, 240)
+                                            .crossfade(true)
+                                            .build(),
                                         contentDescription = item.title,
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),

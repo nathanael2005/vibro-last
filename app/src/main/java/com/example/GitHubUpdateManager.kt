@@ -104,10 +104,40 @@ object GitHubUpdateManager {
         return false
     }
 
+    data class DownloadProgress(
+        val progress: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val speedBytesPerSec: Long
+    )
+
+    fun isOnWifi(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 MB"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format("%.1f MB", mb) else String.format("%.0f KB", bytes / 1024.0)
+    }
+
+    fun formatSpeed(bytesPerSec: Long): String {
+        if (bytesPerSec <= 0L) return "0 KB/s"
+        val mbPerSec = bytesPerSec / (1024.0 * 1024.0)
+        return if (mbPerSec >= 1.0) String.format("%.1f MB/s", mbPerSec) else String.format("%.0f KB/s", bytesPerSec / 1024.0)
+    }
+
     suspend fun downloadApk(
         context: Context,
         downloadUrl: String,
-        onProgress: (Float) -> Unit
+        onProgress: (DownloadProgress) -> Unit
     ): File? = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
@@ -139,12 +169,20 @@ object GitHubUpdateManager {
                             val buffer = ByteArray(8192)
                             var bytesRead: Int
                             var totalRead = 0L
+                            var lastEmitTime = System.currentTimeMillis()
+                            var lastEmitBytes = 0L
                             while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                                 outputStream.write(buffer, 0, bytesRead)
                                 totalRead += bytesRead
-                                if (totalBytes > 0) {
-                                    val progress = totalRead.toFloat() / totalBytes
-                                    onProgress(progress)
+                                val now = System.currentTimeMillis()
+                                val elapsedMs = now - lastEmitTime
+                                if (elapsedMs >= 200L || (totalBytes > 0 && totalRead >= totalBytes)) {
+                                    val deltaBytes = totalRead - lastEmitBytes
+                                    val speed = if (elapsedMs > 0) (deltaBytes * 1000L) / elapsedMs else 0L
+                                    val progress = if (totalBytes > 0) (totalRead.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+                                    onProgress(DownloadProgress(progress, totalRead, totalBytes, speed))
+                                    lastEmitTime = now
+                                    lastEmitBytes = totalRead
                                 }
                             }
                             outputStream.flush()

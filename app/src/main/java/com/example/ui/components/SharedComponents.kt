@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,8 +77,13 @@ fun ProductGridCard(
                     .aspectRatio(itemAspectRatio)
                     .clip(RoundedCornerShape(10.dp))
             ) {
+                val thumbContext = LocalContext.current
                 AsyncImage(
-                    model = product.imageUrl,
+                    model = coil.request.ImageRequest.Builder(thumbContext)
+                        .data(com.example.util.getThumbnailUrl(product.imageUrl))
+                        .size(360, 360)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = product.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -94,6 +100,26 @@ fun ProductGridCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text("PROMOTED", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (onSaveToggle != null) {
+                    Box(
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .align(Alignment.TopEnd)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable(onClick = onSaveToggle),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (isSaved) "Remove bookmark" else "Bookmark ad",
+                            tint = if (isSaved) Color(0xFFFF4B6E) else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -216,6 +242,7 @@ fun CategoryChip(
 @Composable
 fun MarketplaceBottomNav(
     activeTab: String,
+    unreadChatsCount: Int = 0,
     onTabSelected: (String) -> Unit,
     onPostAdClick: () -> Unit
 ) {
@@ -242,7 +269,7 @@ fun MarketplaceBottomNav(
                 BottomNavItem(Icons.Default.Home, "Home", activeTab == "home") { onTabSelected("home") }
                 BottomNavItem(Icons.Default.FavoriteBorder, "Saved", activeTab == "saved") { onTabSelected("saved") }
                 Spacer(modifier = Modifier.width(52.dp))
-                BottomNavItem(Icons.Default.Forum, "Chats", activeTab == "chats") { onTabSelected("chats") }
+                BottomNavItem(Icons.Default.Forum, "Chats", activeTab == "chats", badgeCount = unreadChatsCount) { onTabSelected("chats") }
                 BottomNavItem(Icons.Default.Person, "Profile", activeTab == "profile") { onTabSelected("profile") }
             }
 
@@ -269,6 +296,7 @@ fun BottomNavItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    badgeCount: Int = 0,
     onClick: () -> Unit
 ) {
     val activeColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -295,6 +323,24 @@ fun BottomNavItem(
                 tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else activeColor,
                 modifier = Modifier.size(22.dp)
             )
+            if (badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 6.dp, y = (-3).dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (badgeCount > 9) "9+" else "$badgeCount",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
@@ -351,14 +397,28 @@ fun SelectFieldRow(
     }
 }
 
+private fun cleanUpdateMarkdown(raw: String): String {
+    return raw
+        .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+        .replace(Regex("(?m)^\\s*[*-]\\s+"), "• ")
+        .replace(Regex("(?m)^#{1,6}\\s*"), "")
+        .replace("*", "")
+        .trim()
+}
+
 @Composable
 fun UpdateDialog(
     updateInfo: GitHubUpdateManager.UpdateInfo,
     isDownloading: Boolean,
-    downloadProgress: Float,
+    downloadProgress: GitHubUpdateManager.DownloadProgress?,
     onDismiss: () -> Unit,
     onUpdateClick: () -> Unit
 ) {
+    val cleanVersion = remember(updateInfo.latestVersion) { cleanUpdateMarkdown(updateInfo.latestVersion) }
+    val cleanNotes = remember(updateInfo.releaseNotes) {
+        cleanUpdateMarkdown(updateInfo.releaseNotes).ifEmpty { "Performance improvements and bug fixes." }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -405,30 +465,55 @@ fun UpdateDialog(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = "New Update Available: ${updateInfo.latestVersion}",
+                        text = "New Update Available: $cleanVersion",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
+                    if (updateInfo.apkSize > 0L) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Package size: ${GitHubUpdateManager.formatBytes(updateInfo.apkSize)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = updateInfo.releaseNotes.ifEmpty { "Performance improvements and bug fixes." },
+                        text = cleanNotes,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(modifier = Modifier.height(24.dp))
 
                     if (isDownloading) {
+                        val pct = ((downloadProgress?.progress ?: 0f) * 100).toInt()
+                        val downloadedStr = GitHubUpdateManager.formatBytes(downloadProgress?.downloadedBytes ?: 0L)
+                        val totalBytes = (downloadProgress?.totalBytes ?: 0L).let { if (it > 0L) it else updateInfo.apkSize }
+                        val totalStr = GitHubUpdateManager.formatBytes(totalBytes)
+                        val speedStr = GitHubUpdateManager.formatSpeed(downloadProgress?.speedBytesPerSec ?: 0L)
+
                         LinearProgressIndicator(
-                            progress = { downloadProgress },
+                            progress = { downloadProgress?.progress ?: 0f },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Downloading update... ${(downloadProgress * 100).toInt()}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$downloadedStr / $totalStr",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$pct% • $speedStr",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     } else {
                         Button(
                             onClick = onUpdateClick,
@@ -475,7 +560,7 @@ fun FullScreenImageGallery(
                         contentAlignment = Alignment.Center
                     ) {
                         AsyncImage(
-                            model = images[page],
+                            model = com.example.util.getFullImageUrl(images[page]),
                             contentDescription = "Zoomed Product Image ${page + 1}",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -808,7 +893,7 @@ fun KeyfacedCard(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(prod.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(prod.price, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                    Text(com.example.model.formatDisplayPrice(prod.price), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 13.sp)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
