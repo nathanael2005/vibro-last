@@ -344,6 +344,32 @@ interface SupabaseApi {
         @Body request: SupabaseBoostRequestInsertDto,
         @Header("Prefer") prefer: String = "return=representation"
     ): List<Map<String, @JvmSuppressWildcards Any>>
+
+    // --- SDUI & Feed RPCs ---
+    @POST("rpc/get_category_form_config")
+    suspend fun getCategoryFormConfig(
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("rpc/get_recent_categories")
+    suspend fun getRecentCategories(): List<Map<String, @JvmSuppressWildcards Any>>
+
+    @POST("rpc/get_products_feed")
+    suspend fun getProductsFeed(
+        @Body body: Map<String, @JvmSuppressWildcards Any?>
+    ): List<Map<String, @JvmSuppressWildcards Any>>
+}
+
+interface SupabaseFunctionsApi {
+    @POST("get-presigned-upload-urls")
+    suspend fun getPresignedUploadUrls(
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("submit-ad")
+    suspend fun submitAd(
+        @Body body: Map<String, @JvmSuppressWildcards Any>
+    ): Map<String, @JvmSuppressWildcards Any>
 }
 
 interface ImageKitApi {
@@ -562,6 +588,102 @@ object NetworkManager {
                 chain.proceed(request)
             }
             .build()
+    }
+
+    private var cachedFunctionsApi: SupabaseFunctionsApi? = null
+    private var cachedUrlForFunctions: String = ""
+    private var cachedKeyForFunctions: String = ""
+
+    val supabaseFunctionsApi: SupabaseFunctionsApi?
+        get() {
+            if (!isSupabaseConfigured) return null
+            val url = supabaseUrl
+            val key = supabaseAnonKey
+            if (cachedFunctionsApi != null && cachedUrlForFunctions == url && cachedKeyForFunctions == key) {
+                return cachedFunctionsApi
+            }
+            return try {
+                val baseUrl = if (url.endsWith("/")) url else "$url/"
+                val fullUrl = "${baseUrl}functions/v1/"
+                cachedFunctionsApi = Retrofit.Builder()
+                    .baseUrl(fullUrl)
+                    .addConverterFactory(MoshiConverterFactory.create(moshi))
+                    .client(createOkHttpClient(key))
+                    .build()
+                    .create(SupabaseFunctionsApi::class.java)
+                cachedUrlForFunctions = url
+                cachedKeyForFunctions = key
+                cachedFunctionsApi
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to initialize SupabaseFunctionsApi client: ", e)
+                null
+            }
+        }
+
+    data class PresignedUploadResult(
+        val baseKey: String,
+        val storageProvider: String,
+        val thumbKey: String,
+        val fullKey: String,
+        val publicFullUrl: String
+    )
+
+    private val rawPutClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+
+    suspend fun uploadPresignedWebpPair(
+        thumbBytes: ByteArray,
+        fullBytes: ByteArray
+    ): Result<PresignedUploadResult> {
+        val fnApi = supabaseFunctionsApi
+            ?: return Result.failure(Exception("Supabase functions unavailable"))
+        return try {
+            ensureValidSession()
+            val resp = withAuthenticatedRetry {
+                fnApi.getPresignedUploadUrls(mapOf("count" to 1))
+            }
+            val items = resp["items"] as? List<*> ?: return Result.failure(Exception("No upload URLs returned"))
+            val first = items.firstOrNull() as? Map<*, *> ?: return Result.failure(Exception("Empty upload URL item"))
+            val baseKey = first["base_key"]?.toString().orEmpty()
+            val provider = first["storage_provider"]?.toString() ?: "supabase"
+            val thumbKey = first["thumb_key"]?.toString().orEmpty()
+            val fullKey = first["full_key"]?.toString().orEmpty()
+            val thumbPutUrl = first["thumb_put_url"]?.toString().orEmpty()
+            val fullPutUrl = first["full_put_url"]?.toString().orEmpty()
+
+            if (thumbPutUrl.isBlank() || fullPutUrl.isBlank()) {
+                return Result.failure(Exception("Invalid presigned URLs returned"))
+            }
+
+            val mediaType = "image/webp".toMediaTypeOrNull()
+            val thumbReq = okhttp3.Request.Builder()
+                .url(thumbPutUrl)
+                .put(thumbBytes.toRequestBody(mediaType))
+                .header("Content-Type", "image/webp")
+                .header("Cache-Control", "public, max-age=31536000, immutable")
+                .build()
+            val fullReq = okhttp3.Request.Builder()
+                .url(fullPutUrl)
+                .put(fullBytes.toRequestBody(mediaType))
+                .header("Content-Type", "image/webp")
+                .header("Cache-Control", "public, max-age=31536000, immutable")
+                .build()
+
+            rawPutClient.newCall(thumbReq).execute().use { r1 ->
+                if (!r1.isSuccessful) {
+                    return Result.failure(Exception("Thumbnail upload failed (${r1.code})"))
+                }
+            }
+            rawPutClient.newCall(fullReq).execute().use { r2 ->
+                if (!r2.isSuccessful) {
+                    return Result.failure(Exception("Full image upload failed (${r2.code})"))
+                }
+            }
+
+            val publicFullUrl = com.example.util.resolveMediaKeyToUrl(fullKey, supabaseUrl)
+            Result.success(PresignedUploadResult(baseKey, provider, thumbKey, fullKey, publicFullUrl))
+        } catch (e: Exception) {
+            Result.failure(Exception(getErrorMessage(e)))
+        }
     }
 
     private var cachedSupabaseApi: SupabaseApi? = null
@@ -1112,8 +1234,21 @@ object NetworkManager {
         val createdAtMillis = parseIsoTimestampMillis(createdAtStr) ?: System.currentTimeMillis()
         val timeAgo = formatRelativeTimeFromMillis(createdAtMillis)
 
-        val primaryImage = parsedImageUrls.firstOrNull() ?: getFallbackImageUrl(rootCatId, title)
+        val primaryImage = parsedImageUrls.firstOrNull()
+            ?: map["cover_thumb_key"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }?.let {
+                com.example.util.resolveMediaKeyToUrl(it, supabaseUrl)
+            }
+            ?: getFallbackImageUrl(rootCatId, title)
         val isMine = sellerId.isNotBlank() && sellerId == currentUserId
+        val negotiableMode = map["negotiable_mode"]?.toString()?.takeIf { it != "null" }
+            ?: if (isNegotiable) "yes" else "not_sure"
+        val videoUrl = map["video_url"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val rejectionReason = map["rejection_reason"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val coverThumbKey = map["cover_thumb_key"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val coverBlurhash = map["cover_blurhash"]?.toString()?.takeIf { it != "null" }.orEmpty()
+        val deliveryMap = map["delivery_options"] as? Map<*, *>
+        val deliveryNote = deliveryMap?.get("note")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            ?: if (deliveryMap?.get("available") == true) "Delivery available" else ""
 
         return Product(
             id = id,
@@ -1142,7 +1277,13 @@ object NetworkManager {
             isPromoted = boostLevel > 0,
             viewCount = viewCount,
             timeAgo = timeAgo,
-            createdAt = createdAtMillis
+            createdAt = createdAtMillis,
+            negotiableMode = negotiableMode,
+            videoUrl = videoUrl,
+            deliveryNote = deliveryNote,
+            rejectionReason = rejectionReason,
+            coverThumbKey = coverThumbKey,
+            coverBlurhash = coverBlurhash
         )
     }
 

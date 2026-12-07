@@ -401,18 +401,22 @@ fun MarketplaceApp() {
                             }
                         },
                         onPublishAd = { submission ->
-                            val result = MarketplaceRepository.publishAd(
+                            val result = MarketplaceRepository.submitAdSdui(
                                 context = context,
+                                editingProductId = null,
                                 title = submission.title,
                                 numericPrice = submission.numericPrice,
-                                isNegotiable = submission.isNegotiable,
+                                negotiableMode = submission.negotiableMode,
                                 categoryId = submission.categoryId,
                                 location = submission.location,
                                 displayCondition = submission.condition,
                                 description = submission.description,
-                                imageInputs = submission.imageUrls,
+                                imagesMeta = submission.imagesMeta,
                                 specifications = submission.specifications,
+                                deliveryOptions = submission.deliveryOptions,
+                                videoUrl = submission.videoUrl,
                                 contactPhone = submission.contactPhone,
+                                promoPlanId = submission.promoPlanId,
                                 categories = remoteCategories
                             )
                             result.onSuccess { newProd ->
@@ -538,19 +542,22 @@ fun MarketplaceApp() {
                             onProductClick = { id -> navController.navigate(createProductDetailRoute(id)) },
                             sellerReviews = sellerReviews,
                             onUpdateProduct = { prodId, submission ->
-                                val res = MarketplaceRepository.updateProductFromEditor(
+                                val res = MarketplaceRepository.submitAdSdui(
                                     context = context,
-                                    productId = prodId,
+                                    editingProductId = prodId,
                                     title = submission.title,
                                     numericPrice = submission.numericPrice,
-                                    isNegotiable = submission.isNegotiable,
+                                    negotiableMode = submission.negotiableMode,
                                     categoryId = submission.categoryId,
                                     location = submission.location,
                                     displayCondition = submission.condition,
                                     description = submission.description,
-                                    imageInputs = submission.imageUrls,
+                                    imagesMeta = submission.imagesMeta,
                                     specifications = submission.specifications,
+                                    deliveryOptions = submission.deliveryOptions,
+                                    videoUrl = submission.videoUrl,
                                     contactPhone = submission.contactPhone,
+                                    promoPlanId = submission.promoPlanId,
                                     categories = remoteCategories
                                 )
                                 res.onSuccess { updated ->
@@ -890,6 +897,7 @@ fun MainContainerScreen(
                 if (showPostAdDialog) {
                     PostAdDialog(
                         remoteCategories = remoteCategories,
+                        defaultSellerName = userName,
                         defaultPhoneNumber = userProfile?.phoneNumber.orEmpty(),
                         defaultCity = userCity.ifBlank { "Addis Ababa, Bole" },
                         onDismiss = { showPostAdDialog = false },

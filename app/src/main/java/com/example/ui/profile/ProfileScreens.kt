@@ -151,10 +151,19 @@ fun ProfileListingsPageContent(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(myProducts, key = { it.id }) { prod ->
-                    val statusUpper = prod.status.uppercase(Locale.US)
-                    val (badgeBg, badgeFg) = when (prod.status.lowercase(Locale.US)) {
+                    val statusLower = prod.status.lowercase(Locale.US)
+                    val statusLabel = when (statusLower) {
+                        "active", "live" -> "ACTIVE"
+                        "pending_review" -> "UNDER REVIEW"
+                        "pending_payment" -> "PAYMENT PENDING"
+                        "rejected", "declined" -> "DECLINED"
+                        "sold" -> "SOLD"
+                        else -> prod.status.uppercase(Locale.US)
+                    }
+                    val (badgeBg, badgeFg) = when (statusLower) {
                         "active", "live" -> Color(0xFF22C55E).copy(alpha = 0.15f) to Color(0xFF16A34A)
                         "sold" -> Color(0xFF6366F1).copy(alpha = 0.15f) to Color(0xFF4338CA)
+                        "rejected", "declined" -> Color(0xFFEF4444).copy(alpha = 0.15f) to Color(0xFFDC2626)
                         else -> Color(0xFFF59E0B).copy(alpha = 0.15f) to Color(0xFFD97706)
                     }
                     Card(
@@ -182,10 +191,20 @@ fun ProfileListingsPageContent(
                                     Box(
                                         modifier = Modifier.background(badgeBg, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
-                                        Text(statusUpper, color = badgeFg, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        Text(statusLabel, color = badgeFg, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("${prod.viewCount} views · ${prod.location}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if ((statusLower == "rejected" || statusLower == "declined") && !prod.rejectionReason.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = prod.rejectionReason,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFDC2626),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }

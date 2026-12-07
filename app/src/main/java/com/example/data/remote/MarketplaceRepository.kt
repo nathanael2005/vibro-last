@@ -10,9 +10,11 @@ import com.example.SupabaseFavoriteInsertDto
 import com.example.SupabaseMessageDto
 import com.example.SupabaseReviewInsertDto
 import com.example.model.AppNotification
+import com.example.model.CategoryFormConfig
 import com.example.model.ChatMessage
 import com.example.model.ChatThread
 import com.example.model.Product
+import com.example.model.PromotionPlanOption
 import com.example.model.RemoteCategory
 import com.example.model.Review
 import com.example.model.UserProfile
@@ -27,6 +29,150 @@ import java.util.UUID
 
 object MarketplaceRepository {
     private const val TAG = "MarketplaceRepo"
+
+    private val formConfigCache = mutableMapOf<Int, CategoryFormConfig>()
+
+    suspend fun fetchCategoryFormConfig(categoryId: Int): CategoryFormConfig? = withContext(Dispatchers.IO) {
+        formConfigCache[categoryId]?.let { return@withContext it }
+        val api = NetworkManager.supabaseApi ?: return@withContext null
+        try {
+            val raw = api.getCategoryFormConfig(mapOf("p_category_id" to categoryId))
+            val catMap = raw["category"] as? Map<*, *> ?: return@withContext null
+            val specs = NetworkManager.parseCategorySpecifications(raw["specifications"])
+            val promos = (raw["promotions"] as? List<*>)?.mapNotNull { item ->
+                val m = item as? Map<*, *> ?: return@mapNotNull null
+                PromotionPlanOption(
+                    id = m["id"]?.toString() ?: return@mapNotNull null,
+                    name = m["name"]?.toString() ?: "Promo",
+                    durationDays = (m["duration_days"] as? Number)?.toInt() ?: 0,
+                    bumpIntervalHours = (m["bump_interval_hours"] as? Number)?.toInt(),
+                    priorityWeight = (m["priority_weight"] as? Number)?.toInt() ?: 0,
+                    priceEtb = (m["price_etb"] as? Number)?.toDouble() ?: 0.0
+                )
+            }.orEmpty()
+            val config = CategoryFormConfig(
+                categoryId = (catMap["id"] as? Number)?.toInt() ?: categoryId,
+                name = catMap["name"]?.toString().orEmpty(),
+                minPhotos = (catMap["min_photos"] as? Number)?.toInt() ?: 1,
+                maxPhotos = (catMap["max_photos"] as? Number)?.toInt() ?: 12,
+                titleRequired = (catMap["title_required"] as? Boolean) ?: true,
+                titleTemplate = catMap["title_template"]?.toString()?.takeIf { it != "null" },
+                specFields = specs,
+                promotions = promos
+            )
+            formConfigCache[categoryId] = config
+            config
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchCategoryFormConfig failed: ${NetworkManager.getErrorMessage(e)}")
+            null
+        }
+    }
+
+    suspend fun fetchRecentCategories(): List<RemoteCategory> = withContext(Dispatchers.IO) {
+        if (!NetworkManager.hasAuthenticatedSession) return@withContext emptyList()
+        val api = NetworkManager.supabaseApi ?: return@withContext emptyList()
+        try {
+            val rows = NetworkManager.withAuthenticatedRetry { api.getRecentCategories() }
+            rows.mapNotNull { NetworkManager.mapMapToRemoteCategory(it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchRecentCategories failed: ${NetworkManager.getErrorMessage(e)}")
+            emptyList()
+        }
+    }
+
+    suspend fun submitAdSdui(
+        context: Context,
+        editingProductId: String?,
+        title: String,
+        numericPrice: Double,
+        negotiableMode: String,
+        categoryId: Int,
+        location: String,
+        displayCondition: String,
+        description: String,
+        imagesMeta: List<Map<String, Any>>,
+        specifications: Map<String, Any>,
+        deliveryOptions: Map<String, Any>,
+        videoUrl: String?,
+        contactPhone: String?,
+        promoPlanId: String,
+        categories: List<RemoteCategory>
+    ): Result<Product> = withContext(Dispatchers.IO) {
+        val fnApi = NetworkManager.supabaseFunctionsApi
+        val sessionReady = NetworkManager.ensureValidSession()
+        val uid = NetworkManager.currentUserId
+        if (!sessionReady || uid.isBlank()) {
+            return@withContext Result.failure(Exception("Please sign in to publish ads."))
+        }
+
+        if (fnApi != null) {
+            try {
+                val payload = mutableMapOf<String, Any>(
+                    "category_id" to categoryId,
+                    "title" to title.trim(),
+                    "description" to description.trim(),
+                    "price" to numericPrice,
+                    "negotiable_mode" to negotiableMode,
+                    "is_negotiable" to (negotiableMode != "no"),
+                    "condition" to mapConditionToSupabaseEnum(displayCondition),
+                    "location" to location.trim(),
+                    "specifications" to specifications,
+                    "delivery_options" to deliveryOptions,
+                    "promo_plan_id" to promoPlanId,
+                    "images" to imagesMeta
+                )
+                if (!editingProductId.isNullOrBlank()) payload["product_id"] = editingProductId
+                if (!videoUrl.isNullOrBlank()) payload["video_url"] = videoUrl.trim()
+                if (!contactPhone.isNullOrBlank()) payload["contact_phone_number"] = contactPhone.trim()
+
+                val resp = NetworkManager.withAuthenticatedRetry { fnApi.submitAd(payload) }
+                @Suppress("UNCHECKED_CAST")
+                val prodMap = resp["product"] as? Map<String, Any?>
+                    ?: return@withContext Result.failure(Exception("Server did not return product."))
+                val parentMap = categories.associate { it.id to it.parentId }
+                val nameMap = categories.associate { it.id to it.name }
+                val prod = NetworkManager.mapMapToProduct(prodMap, parentMap, nameMap)
+                    .copy(sellerName = "You", sellerId = uid)
+                NetworkManager.syncErrorMessage = null
+                return@withContext Result.success(prod)
+            } catch (e: Exception) {
+                Log.w(TAG, "submit-ad Edge Function failed, falling back to direct REST: ${NetworkManager.getErrorMessage(e)}")
+            }
+        }
+
+        val urls = imagesMeta.mapNotNull { it["full_url"]?.toString() }
+        if (editingProductId != null) {
+            return@withContext updateProductFromEditor(
+                context = context,
+                productId = editingProductId,
+                title = title,
+                numericPrice = numericPrice,
+                isNegotiable = negotiableMode != "no",
+                categoryId = categoryId,
+                location = location,
+                displayCondition = displayCondition,
+                description = description,
+                imageInputs = urls,
+                specifications = specifications,
+                contactPhone = contactPhone,
+                categories = categories
+            )
+        }
+        return@withContext publishAd(
+            context = context,
+            title = title,
+            numericPrice = numericPrice,
+            isNegotiable = negotiableMode != "no",
+            categoryId = categoryId,
+            location = location,
+            displayCondition = displayCondition,
+            description = description,
+            imageInputs = urls,
+            specifications = specifications,
+            contactPhone = contactPhone,
+            categories = categories
+        )
+    }
 
     suspend fun fetchCategories(): List<RemoteCategory> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi ?: return@withContext emptyList()

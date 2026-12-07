@@ -4,6 +4,7 @@ import com.example.model.SpecFieldType
 import com.example.model.mapConditionToSupabaseEnum
 import com.example.model.mapSupabaseConditionToDisplay
 import com.example.model.parseNumericPrice
+import com.example.util.resolveMediaKeyToUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -103,5 +104,58 @@ class SupabaseMappingUnitTest {
         assertEquals("Electronics", prod.categoryName)
         assertEquals("Asus", prod.specifications["brand"])
         assertEquals(45000.0, parseNumericPrice(prod.price), 0.1)
+    }
+
+    @Test
+    fun `resolveMediaKeyToUrl resolves r2 sb and absolute urls`() {
+        val supa = "https://ymjlffqyaspdbtukssah.supabase.co"
+        val r2 = "https://cdn.vibro.et"
+
+        assertEquals(
+            "https://cdn.vibro.et/ads/u1/img_thumb.webp",
+            resolveMediaKeyToUrl("r2/ads/u1/img_thumb.webp", supa, r2)
+        )
+        assertEquals(
+            "https://ymjlffqyaspdbtukssah.supabase.co/storage/v1/object/public/products/u1/img_thumb.webp",
+            resolveMediaKeyToUrl("sb/products/u1/img_thumb.webp", supa, r2)
+        )
+        assertEquals(
+            "https://ymjlffqyaspdbtukssah.supabase.co/storage/v1/object/public/products/ads/raw.webp",
+            resolveMediaKeyToUrl("ads/raw.webp", supa, r2)
+        )
+        assertEquals(
+            "https://example.com/photo.jpg",
+            resolveMediaKeyToUrl("https://example.com/photo.jpg", supa, r2)
+        )
+    }
+
+    @Test
+    fun `mapMapToProduct maps sdui fields videoUrl negotiableMode deliveryNote rejectionReason`() {
+        val row = mapOf(
+            "id" to "prod-sdui-1",
+            "title" to "MacBook Pro M3",
+            "price" to 120000.0,
+            "is_negotiable" to false,
+            "negotiable_mode" to "not_sure",
+            "category_id" to 54,
+            "condition" to "new",
+            "status" to "pending_review",
+            "user_id" to "user-123",
+            "location" to "Addis Ababa, Bole",
+            "video_url" to "https://youtu.be/dQw4w9WgXcQ",
+            "delivery_options" to mapOf("enabled" to true, "note" to "Same day in Addis"),
+            "rejection_reason" to "Blurry cover photo",
+            "cover_thumb_key" to "sb/products/user-123/cover_thumb.webp",
+            "cover_blurhash" to "0123456789abcdef",
+            "image_urls" to listOf("sb/products/user-123/cover_full.webp")
+        )
+
+        val prod = NetworkManager.mapMapToProduct(row)
+        assertEquals("not_sure", prod.negotiableMode)
+        assertEquals("https://youtu.be/dQw4w9WgXcQ", prod.videoUrl)
+        assertEquals("Same day in Addis", prod.deliveryNote)
+        assertEquals("Blurry cover photo", prod.rejectionReason)
+        assertEquals("0123456789abcdef", prod.coverBlurhash)
+        assertTrue(prod.coverThumbKey.contains("cover_thumb.webp"))
     }
 }

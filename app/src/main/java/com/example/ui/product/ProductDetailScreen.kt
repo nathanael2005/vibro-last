@@ -271,7 +271,15 @@ fun ProductDetailScreen(
 
                 val specPairs = buildList {
                     add("Condition" to product.condition)
-                    add("Negotiable" to if (product.isNegotiable) "Yes" else "Fixed Price")
+                    val negLabel = when (product.negotiableMode.lowercase(Locale.US)) {
+                        "yes" -> "Yes"
+                        "no" -> "Fixed Price"
+                        else -> if (product.isNegotiable) "Yes" else "Not sure"
+                    }
+                    add("Negotiable" to negLabel)
+                    if (product.deliveryNote.isNotBlank()) {
+                        add("Delivery" to product.deliveryNote)
+                    }
                     product.specifications.forEach { (k, v) ->
                         val label = k.replace('_', ' ')
                             .replace(Regex("([a-z])([A-Z])"), "$1 $2")
@@ -301,6 +309,24 @@ fun ProductDetailScreen(
                             }
                             if (rowPairs.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
+                    }
+                }
+
+                if (!product.videoUrl.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(product.videoUrl)))
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to open video link", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Watch Product Video", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -596,6 +622,7 @@ fun ProductDetailScreen(
         PostAdDialog(
             editingProduct = product,
             remoteCategories = remoteCategories,
+            defaultSellerName = product.sellerName,
             defaultPhoneNumber = product.contactPhone,
             defaultCity = product.location,
             onDismiss = { showEditDialog = false },

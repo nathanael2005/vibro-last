@@ -37,7 +37,33 @@ data class Product(
     val status: String = "active",
     val boostLevel: Int = 0,
     val viewCount: Int = 0,
-    val isLocalOnly: Boolean = false
+    val isLocalOnly: Boolean = false,
+    val negotiableMode: String = "not_sure",
+    val videoUrl: String = "",
+    val deliveryNote: String = "",
+    val rejectionReason: String = "",
+    val coverThumbKey: String = "",
+    val coverBlurhash: String = ""
+)
+
+data class PromotionPlanOption(
+    val id: String,
+    val name: String,
+    val durationDays: Int,
+    val bumpIntervalHours: Int? = null,
+    val priorityWeight: Int = 0,
+    val priceEtb: Double = 0.0
+)
+
+data class CategoryFormConfig(
+    val categoryId: Int,
+    val name: String,
+    val minPhotos: Int = 1,
+    val maxPhotos: Int = 12,
+    val titleRequired: Boolean = true,
+    val titleTemplate: String? = null,
+    val specFields: List<SpecFieldSchema> = emptyList(),
+    val promotions: List<PromotionPlanOption> = emptyList()
 )
 
 enum class SpecFieldType { SELECT, NUMBER, TEXT, BOOLEAN, MULTI_SELECT }
