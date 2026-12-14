@@ -191,7 +191,7 @@ object MarketplaceRepository {
         offset: Int = 0
     ): Result<List<Product>> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Supabase is not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
 
         val parentMap = categories.associate { it.id to it.parentId }
         val nameMap = categories.associate { it.id to it.name }
@@ -244,7 +244,7 @@ object MarketplaceRepository {
         categories: List<RemoteCategory>
     ): Result<Product> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
 
         val sessionReady = NetworkManager.ensureValidSession()
         val uid = NetworkManager.currentUserId
@@ -309,7 +309,7 @@ object MarketplaceRepository {
         categories: List<RemoteCategory>
     ): Result<Product?> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
         return@withContext try {
             val rows = NetworkManager.withAuthenticatedRetry {
                 api.updateProduct(idQuery = "eq.$productId", product = updates)
@@ -377,7 +377,7 @@ object MarketplaceRepository {
 
     suspend fun deleteProduct(productId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
         return@withContext try {
             NetworkManager.withAuthenticatedRetry {
                 api.deleteProduct("eq.$productId")
@@ -527,7 +527,7 @@ object MarketplaceRepository {
         messageText: String
     ): Result<ChatThread> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
         val uid = NetworkManager.currentUserId
         if (!NetworkManager.hasAuthenticatedSession || uid.isBlank()) {
             return@withContext Result.failure(Exception("Please sign in to chat."))
@@ -559,9 +559,9 @@ object MarketplaceRepository {
                         lastMessageAt = java.time.Instant.now().toString()
                     )
                 )
-            }.firstOrNull() ?: throw Exception("Could not create conversation.")
+            }.firstOrNull() ?: throw Exception("Could not start conversation. Please try again.")
 
-            val convId = conv.id ?: throw Exception("Conversation ID missing")
+            val convId = conv.id ?: throw Exception("Could not start conversation. Please try again.")
             val msgRows = NetworkManager.withAuthenticatedRetry {
                 api.insertMessage(
                     SupabaseMessageDto(
@@ -619,7 +619,7 @@ object MarketplaceRepository {
 
     suspend fun sendMessageInThread(thread: ChatThread, messageText: String): Result<ChatMessage> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
         val uid = NetworkManager.currentUserId
         if (!NetworkManager.hasAuthenticatedSession || uid.isBlank()) {
             return@withContext Result.failure(Exception("Please sign in to send messages."))
@@ -713,7 +713,7 @@ object MarketplaceRepository {
 
     suspend fun submitReview(sellerId: String, rating: Int, comment: String): Result<Review> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
         val uid = NetworkManager.currentUserId
         if (!NetworkManager.hasAuthenticatedSession || uid.isBlank()) {
             return@withContext Result.failure(Exception("Please sign in to submit a review."))
@@ -794,7 +794,7 @@ object MarketplaceRepository {
         transactionId: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val api = NetworkManager.supabaseApi
-            ?: return@withContext Result.failure(Exception("Backend not configured."))
+            ?: return@withContext Result.failure(Exception("Service is temporarily unavailable. Please try again."))
         val uid = NetworkManager.currentUserId
         if (!NetworkManager.hasAuthenticatedSession || uid.isBlank()) {
             return@withContext Result.failure(Exception("Please sign in to boost a listing."))

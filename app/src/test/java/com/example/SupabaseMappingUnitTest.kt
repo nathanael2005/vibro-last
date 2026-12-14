@@ -158,4 +158,16 @@ class SupabaseMappingUnitTest {
         assertEquals("0123456789abcdef", prod.coverBlurhash)
         assertTrue(prod.coverThumbKey.contains("cover_thumb.webp"))
     }
+
+    @Test
+    fun `toFriendlyMessage converts network and null errors into plain English`() {
+        val noHost = NetworkManager.toFriendlyMessage(java.net.UnknownHostException("ymjlffqyaspdbtukssah.supabase.co"))
+        assertTrue(noHost.contains("No internet connection", ignoreCase = true))
+
+        val timeout = NetworkManager.toFriendlyMessage(java.net.SocketTimeoutException("timeout"))
+        assertTrue(timeout.contains("timed out", ignoreCase = true))
+
+        val nullMsg = NetworkManager.toFriendlyMessage(NullPointerException("null"))
+        assertEquals("Something went wrong. Please try again.", nullMsg)
+    }
 }

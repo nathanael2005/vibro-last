@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -46,8 +48,14 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Locale
 import java.util.UUID
+import javax.net.ssl.SSLException
 
 // --- Auth & DTO Models ---
 
@@ -250,7 +258,7 @@ interface SupabaseApi {
     suspend fun updateConversation(
         @Query("id") idFilter: String,
         @Body updates: Map<String, @JvmSuppressWildcards Any>
-    ): List<SupabaseConversationDto>
+    ): Response<Unit>
 
     @GET("messages")
     suspend fun getMessages(
@@ -273,7 +281,7 @@ interface SupabaseApi {
         @Query("recipient_id") recipientIdFilter: String,
         @Query("is_read") isReadFilter: String = "eq.false",
         @Body updates: Map<String, @JvmSuppressWildcards Any> = mapOf("is_read" to true)
-    ): List<SupabaseMessageDto>
+    ): Response<Unit>
 
     // --- Favorites ---
     @GET("user_favorites")
@@ -407,18 +415,99 @@ object NetworkManager {
     var syncItemCount by mutableStateOf(0)
     var lastSyncMillis by mutableStateOf(0L)
 
-    fun getErrorMessage(e: Exception): String {
+    fun isDeviceOnline(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun toFriendlyMessage(
+        e: Throwable,
+        fallback: String = "Something went wrong. Please try again."
+    ): String {
+        val cause: Throwable = e.cause ?: e
+        if (e is UnknownHostException || cause is UnknownHostException ||
+            e is ConnectException || cause is ConnectException ||
+            e is NoRouteToHostException || cause is NoRouteToHostException ||
+            e is SocketException || cause is SocketException
+        ) {
+            return "No internet connection. Please check your Wi-Fi or mobile data and try again."
+        }
+        if (e is SocketTimeoutException || cause is SocketTimeoutException) {
+            return "The connection timed out. Please check your internet and try again."
+        }
+        if (e is SSLException || cause is SSLException) {
+            return "Could not establish a secure connection. Please check your network or device clock."
+        }
         if (e is HttpException) {
-            val body = try {
+            val code = e.code()
+            val rawBody = try {
                 e.response()?.errorBody()?.string()
             } catch (_: Exception) {
                 null
             }
-            if (!body.isNullOrBlank()) return "HTTP ${e.code()}: $body"
-            return "HTTP ${e.code()}: ${e.message()}"
+            val parsedBody = rawBody?.let { extractFriendlyServerMessage(it) }
+            return when (code) {
+                401, 403 -> "Your session has expired or you don't have permission. Please sign in again."
+                404 -> "The requested item could not be found."
+                408, 504 -> "The server took too long to respond. Please try again."
+                429 -> "Too many requests right now. Please wait a moment and try again."
+                in 500..599 -> "Our servers are temporarily busy. Please try again in a moment."
+                else -> parsedBody ?: fallback
+            }
         }
-        return e.message ?: "Unknown error"
+        val raw = e.message?.trim().orEmpty()
+        if (raw.isEmpty() || raw.equals("null", ignoreCase = true)) return fallback
+        val lower = raw.lowercase(Locale.US)
+        return when {
+            lower.contains("unable to resolve host") ||
+                lower.contains("failed to connect") ||
+                lower.contains("network is unreachable") ||
+                lower.contains("no address associated") ||
+                lower.contains("connection abort") ||
+                lower.contains("connection reset") ||
+                lower.contains("broken pipe") ->
+                "No internet connection. Please check your Wi-Fi or mobile data and try again."
+            lower.contains("timeout") || lower.contains("timed out") ->
+                "The connection timed out. Please check your internet and try again."
+            lower.contains("nullpointer") ||
+                lower.contains("response from") ||
+                lower.contains("was null") ||
+                lower.contains("com.example.") ||
+                lower.contains("retrofit") ||
+                lower.contains("illegalstate") ||
+                lower.contains("json") ||
+                lower.contains("moshi") ||
+                lower.contains("eofexception") ||
+                lower.contains("unexpected end of stream") ||
+                lower.startsWith("http ") -> fallback
+            else -> raw
+        }
     }
+
+    private fun extractFriendlyServerMessage(rawBody: String): String? {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val json = org.json.JSONObject(trimmed)
+            val candidate = json.optString("message")
+                .ifBlank { json.optString("error_description") }
+                .ifBlank { json.optString("msg") }
+                .ifBlank { json.optString("error") }
+                .trim()
+            if (candidate.isBlank() || candidate.equals("null", ignoreCase = true)) null else candidate
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getErrorMessage(e: Exception): String = toFriendlyMessage(e)
 
     private var sharedPrefs: SharedPreferences? = null
     var customSupabaseUrl: String = ""
@@ -932,11 +1021,11 @@ object NetworkManager {
     }
 
     suspend fun signUpWithEmail(email: String, password: String, name: String, city: String): SupabaseAuthResponse {
-        val api = supabaseAuthApi ?: throw Exception("Supabase authentication is currently unavailable.")
+        val api = supabaseAuthApi ?: throw Exception("Authentication service is temporarily unavailable. Please try again.")
         val cleanEmail = email.trim().lowercase(Locale.US)
         val response = api.signUp(SupabaseSignUpRequest(cleanEmail, password, BaseUserMetadata(name.trim(), city.trim())))
         if (response.isSuccessful) {
-            val authResp = response.body() ?: throw Exception("Empty response from authentication server.")
+            val authResp = response.body() ?: throw Exception("Could not complete sign up. Please try again.")
             saveSession(authResp)
             // Persist city/location onto profiles row created by handle_new_user() trigger
             val uid = authResp.user?.id
@@ -961,11 +1050,11 @@ object NetworkManager {
     }
 
     suspend fun signInWithEmail(email: String, password: String): SupabaseAuthResponse {
-        val api = supabaseAuthApi ?: throw Exception("Supabase authentication is currently unavailable.")
+        val api = supabaseAuthApi ?: throw Exception("Authentication service is temporarily unavailable. Please try again.")
         val cleanEmail = email.trim().lowercase(Locale.US)
         val response = api.signIn(SupabaseSignInRequest(cleanEmail, password))
         if (response.isSuccessful) {
-            val authResp = response.body() ?: throw Exception("Empty response from authentication server.")
+            val authResp = response.body() ?: throw Exception("Could not complete sign in. Please try again.")
             saveSession(authResp)
             return authResp
         } else {
@@ -1361,15 +1450,30 @@ object NetworkManager {
     private fun parseAuthError(errorJson: String): String {
         return try {
             val jsonObject = org.json.JSONObject(errorJson)
-            val desc = jsonObject.optString("error_description")
-            if (desc.isNotEmpty()) return desc
-            val msg = jsonObject.optString("msg")
-            if (msg.isNotEmpty()) return msg
-            val error = jsonObject.optString("error")
-            if (error.isNotEmpty()) return error
-            "Authentication failed"
+            val raw = jsonObject.optString("error_description")
+                .ifBlank { jsonObject.optString("msg") }
+                .ifBlank { jsonObject.optString("message") }
+                .ifBlank { jsonObject.optString("error") }
+                .trim()
+            val lower = raw.lowercase(Locale.US)
+            when {
+                lower.contains("invalid login credentials") || lower.contains("invalid_grant") ->
+                    "Incorrect email or password. Please check and try again."
+                lower.contains("email not confirmed") ->
+                    "Please confirm your email address using the link we sent you before signing in."
+                lower.contains("already registered") || lower.contains("already been registered") ->
+                    "An account with this email already exists. Try signing in instead."
+                lower.contains("password should be at least") ->
+                    "Password must be at least 6 characters long."
+                lower.contains("rate limit") || lower.contains("too many") ->
+                    "Too many attempts. Please wait a minute and try again."
+                lower.contains("unable to validate email") || lower.contains("invalid email") ->
+                    "Please enter a valid email address."
+                raw.isNotEmpty() && !raw.equals("null", ignoreCase = true) -> raw
+                else -> "Authentication failed. Please check your details and try again."
+            }
         } catch (_: Exception) {
-            "Authentication failed. Please check your credentials."
+            "Authentication failed. Please check your details and try again."
         }
     }
 

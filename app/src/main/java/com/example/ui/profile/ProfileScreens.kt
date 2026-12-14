@@ -699,7 +699,11 @@ fun ProfileScreenContent(
                                 }
                                 .onFailure {
                                     saving = false
-                                    Toast.makeText(context, it.message ?: "Failed to update profile", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        context,
+                                        NetworkManager.toFriendlyMessage(it, "Could not update your profile. Please try again."),
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
                         }
                     }

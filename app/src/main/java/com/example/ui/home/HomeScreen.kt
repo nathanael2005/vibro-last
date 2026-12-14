@@ -59,6 +59,7 @@ fun HomeScreenContent(
     remoteCategories: List<com.example.model.RemoteCategory> = emptyList(),
     notifications: List<com.example.model.AppNotification> = emptyList(),
     isSyncing: Boolean = false,
+    isOnline: Boolean = true,
     onMarkNotificationRead: (String) -> Unit = {},
     onMarkAllNotificationsRead: () -> Unit = {},
     onFavoriteToggle: (String) -> Unit = {},
@@ -313,7 +314,49 @@ fun HomeScreenContent(
             if (isSyncing) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
             }
-            if (NetworkManager.syncErrorMessage != null) {
+            if (!isOnline) {
+                Surface(
+                    color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRefreshFeed() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.WifiOff,
+                                contentDescription = null,
+                                tint = Color(0xFFB45309),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (products.isNotEmpty()) {
+                                    "You're offline • Showing saved listings"
+                                } else {
+                                    "You're offline • Connect to load listings"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Retry",
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else if (NetworkManager.syncErrorMessage != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
                     modifier = Modifier
@@ -326,7 +369,7 @@ fun HomeScreenContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Offline / Sync issue. Tap to retry.",
+                            text = "${NetworkManager.syncErrorMessage} Tap to retry.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
@@ -597,35 +640,65 @@ fun HomeScreenContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp)
                     ) {
-                        Icon(
-                            Icons.Default.SearchOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(56.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            "No products found",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "Try clearing your category or city filter to see more items.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(
-                            onClick = {
-                                selectedCategoryId = null
-                                selectedCityHomeFilter = "Ethiopia (All)"
-                            },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Reset All Filters")
+                        if (!isOnline && products.isEmpty()) {
+                            Icon(
+                                Icons.Default.WifiOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "You're offline",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Connect to Wi-Fi or mobile data to browse Vibro Marketplace.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = onRefreshFeed,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Try Again")
+                            }
+                        } else {
+                            Icon(
+                                Icons.Default.SearchOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "No products found",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Try clearing your category or city filter to see more items.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    selectedCategoryId = null
+                                    selectedCityHomeFilter = "Ethiopia (All)"
+                                },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Reset All Filters")
+                            }
                         }
                     }
                 }
@@ -1033,19 +1106,21 @@ fun HomeScreenContent(
                                     )
                             )
                             Text(
-                                text = if (NetworkManager.isSupabaseConfigured) {
-                                    if (NetworkManager.syncErrorMessage == null) "Status: Connected (${NetworkManager.syncItemCount} remote items)" else "Status: Sync Error"
-                                } else "Status: Local Sandbox Mode",
+                                text = if (!isOnline) {
+                                    "Status: Offline"
+                                } else if (NetworkManager.isSupabaseConfigured) {
+                                    if (NetworkManager.syncErrorMessage == null) "Status: Connected (${NetworkManager.syncItemCount} listings)" else "Status: Could not reach server"
+                                } else "Status: Offline mode",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (NetworkManager.isSupabaseConfigured && NetworkManager.syncErrorMessage == null) Color(0xFF137333) else Color(0xFFB06000)
+                                color = if (isOnline && NetworkManager.isSupabaseConfigured && NetworkManager.syncErrorMessage == null) Color(0xFF137333) else Color(0xFFB06000)
                             )
                         }
 
-                        if (NetworkManager.syncErrorMessage != null) {
+                        if (NetworkManager.syncErrorMessage != null && isOnline) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Error: ${NetworkManager.syncErrorMessage}",
+                                text = NetworkManager.syncErrorMessage ?: "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.fillMaxWidth()

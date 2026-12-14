@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.NetworkManager
 import com.example.model.ethiopianCities
+import com.example.util.rememberIsOnline
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -261,6 +262,7 @@ fun LoginScreen(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val isOnline by rememberIsOnline()
 
     LaunchedEffect(Unit) {
         NetworkManager.initialize(context.applicationContext)
@@ -281,6 +283,10 @@ fun LoginScreen(
         }
         if (isSignUpMode && cleanName.isEmpty()) {
             inlineError = "Please enter your full name."
+            return
+        }
+        if (!NetworkManager.isDeviceOnline(context)) {
+            inlineError = "You're offline. Please connect to Wi-Fi or mobile data to continue."
             return
         }
 
@@ -317,7 +323,10 @@ fun LoginScreen(
                 }
             } catch (e: Exception) {
                 isLoading = false
-                inlineError = e.message ?: "Authentication failed. Please try again."
+                inlineError = NetworkManager.toFriendlyMessage(
+                    e,
+                    "Could not complete authentication. Please check your details and try again."
+                )
             }
         }
     }
@@ -383,10 +392,37 @@ fun LoginScreen(
                 text = if (isSignUpMode)
                     "Post ads publicly, save favorites, and chat with buyers."
                 else "Sign in to manage your ads, favorites, and inbox.",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+            if (!isOnline) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WifiOff,
+                            contentDescription = null,
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "You're offline. Connect to Wi-Fi or mobile data to sign in or create an account.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 

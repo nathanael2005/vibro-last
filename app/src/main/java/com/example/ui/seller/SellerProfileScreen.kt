@@ -307,7 +307,11 @@ fun SellerProfileScreen(
                                 }
                                 .onFailure {
                                     submitting = false
-                                    Toast.makeText(context, it.message ?: "Failed to submit review", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        context,
+                                        NetworkManager.toFriendlyMessage(it, "Could not submit your review. Please try again."),
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
                         }
                     }

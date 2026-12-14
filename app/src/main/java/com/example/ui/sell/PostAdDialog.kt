@@ -499,7 +499,10 @@ fun PostAdDialog(
                 },
                 onFailure = { err ->
                     persistDraft()
-                    publishError = err.message ?: "Failed to submit ad. Draft saved locally."
+                    publishError = NetworkManager.toFriendlyMessage(
+                        err,
+                        "Could not submit your listing. Your draft is saved locally."
+                    )
                 }
             )
         }
@@ -577,6 +580,80 @@ fun PostAdDialog(
                         if (currentSubView == "main" && isDirty && editingProduct == null && !isPublishing) {
                             TextButton(onClick = { clearDraftAndReset() }) {
                                 Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                if (currentSubView == "main") {
+                    val selectedPlanPrice = when (selectedPromoGroup) {
+                        "top" -> if (topDurationDays == 30) top30.priceEtb else top7.priceEtb
+                        "boost_premium_28d" -> boostPrem.priceEtb
+                        else -> 0.0
+                    }
+                    val selectedPlanLabel = when (selectedPromoGroup) {
+                        "top" -> "TOP ${topDurationDays}d"
+                        "boost_premium_28d" -> "Boost Premium"
+                        else -> "Standard (Free)"
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 8.dp,
+                        tonalElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .imePadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (editingProduct != null) "Editing listing" else selectedPlanLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (editingProduct != null || selectedPlanPrice <= 0.0) {
+                                        "No listing fee"
+                                    } else {
+                                        "Total: Br ${selectedPlanPrice.toInt()}"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = { executeSubmit() },
+                                enabled = !isPublishing,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .widthIn(min = 156.dp)
+                                    .testTag("submit_ad_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                if (isPublishing) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Posting...", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text(
+                                        text = if (editingProduct != null) "Save Changes" else "Post Ad",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -857,404 +934,510 @@ fun PostAdDialog(
                 }
 
                 else -> {
+                    var showVideoField by remember(videoUrl) { mutableStateOf(videoUrl.isNotBlank()) }
+                    val completedSteps = listOf(
+                        selectedCategoryId > 0,
+                        mediaItems.size >= minPhotos,
+                        (!titleRequired || title.trim().isNotEmpty()) && description.trim().isNotEmpty(),
+                        (price.toDoubleOrNull() ?: 0.0) > 0.0
+                    ).count { it }
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(paddingValues)
-                            .navigationBarsPadding()
-                            .imePadding()
                             .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // 1. Category*
-                        Box(modifier = Modifier.bringIntoViewRequester(categoryRequester)) {
-                            val catLabel = selectedCategory?.name
-                                ?: mockCategories.find { it.id == selectedCategoryId.toString() }?.name
-                                ?: ""
-                            SelectFieldRow(
-                                label = "Category *",
-                                selectedValue = catLabel,
-                                placeholder = "Select category",
-                                onClick = {
-                                    browsingParentId = null
-                                    currentSubView = "category_picker"
-                                }
+                        // Completeness Progress Bar
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Listing completion",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "$completedSteps of 4 sections ready",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { completedSteps / 4f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape)
                             )
                         }
 
-                        // 2. Photos + Make Cover + Min Photos Rule
-                        Column(
-                            modifier = Modifier.bringIntoViewRequester(mediaRequester),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        // SECTION 1: Category & Media
+                        PostAdSectionCard(
+                            icon = Icons.Default.PhotoCamera,
+                            title = "Category & Photos",
+                            subtitle = "Pick the right category and upload clear photos"
                         ) {
-                            Text(
-                                text = "Add at least $minPhotos photo(s) · First photo is cover (${mediaItems.size}/$maxPhotos)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (attemptedSubmit && mediaItems.size < minPhotos) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (mediaItems.size < maxPhotos) {
-                                    item {
-                                        Surface(
-                                            modifier = Modifier
-                                                .size(104.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .clickable { multiImagePicker.launch("image/*") },
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                            shape = RoundedCornerShape(14.dp)
-                                        ) {
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Icon(Icons.Default.AddAPhoto, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text("Add Photo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                            }
+                            Box(modifier = Modifier.bringIntoViewRequester(categoryRequester)) {
+                                val catLabel = selectedCategory?.name
+                                    ?: mockCategories.find { it.id == selectedCategoryId.toString() }?.name
+                                    ?: ""
+                                SelectFieldRow(
+                                    label = "Category *",
+                                    selectedValue = catLabel,
+                                    placeholder = "Choose category",
+                                    onClick = {
+                                        browsingParentId = null
+                                        currentSubView = "category_picker"
+                                    }
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier.bringIntoViewRequester(mediaRequester),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Photos (min $minPhotos · first is cover)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (attemptedSubmit && mediaItems.size < minPhotos) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
                                         }
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    ) {
+                                        Text(
+                                            text = "${mediaItems.size}/$maxPhotos",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
-                                items(mediaItems.size) { idx ->
-                                    val item = mediaItems[idx]
-                                    val previewModel: Any = when {
-                                        item.localThumbPath.isNotBlank() && File(item.localThumbPath).exists() -> File(item.localThumbPath)
-                                        !item.fullKey.isNullOrBlank() -> com.example.util.resolveMediaKeyToUrl(item.fullKey, NetworkManager.supabaseUrl)
-                                        else -> item.sourceUri
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (mediaItems.size < maxPhotos) {
+                                        item {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .size(96.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable { multiImagePicker.launch("image/*") },
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                                shape = RoundedCornerShape(14.dp)
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
+                                                ) {
+                                                    Icon(Icons.Default.AddAPhoto, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Text("Add Photo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(104.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    ) {
-                                        AsyncImage(
-                                            model = previewModel,
-                                            contentDescription = "Photo ${idx + 1}",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        if (idx == 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(5.dp)
-                                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("Cover", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(5.dp)
-                                                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                                                    .clickable {
-                                                        val moved = mediaItems.removeAt(idx)
-                                                        mediaItems.add(0, moved)
-                                                        persistDraft()
-                                                    }
-                                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("Make Cover", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                                            }
+                                    items(mediaItems.size) { idx ->
+                                        val item = mediaItems[idx]
+                                        val previewModel: Any = when {
+                                            item.localThumbPath.isNotBlank() && File(item.localThumbPath).exists() -> File(item.localThumbPath)
+                                            !item.fullKey.isNullOrBlank() -> com.example.util.resolveMediaKeyToUrl(item.fullKey, NetworkManager.supabaseUrl)
+                                            else -> item.sourceUri
                                         }
-                                        IconButton(
-                                            onClick = { mediaItems.removeAt(idx); persistDraft() },
+                                        Box(
                                             modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(3.dp)
-                                                .size(22.dp)
-                                                .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                                                .size(96.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                         ) {
-                                            Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(13.dp))
-                                        }
-                                        if (item.uploadState == "uploading") {
-                                            Box(
-                                                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                            AsyncImage(
+                                                model = previewModel,
+                                                contentDescription = "Photo ${idx + 1}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            if (idx == 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(5.dp)
+                                                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("Cover", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(5.dp)
+                                                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            val moved = mediaItems.removeAt(idx)
+                                                            mediaItems.add(0, moved)
+                                                            persistDraft()
+                                                        }
+                                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("Make Cover", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                                }
                                             }
-                                        } else if (item.uploadState == "failed") {
-                                            Box(
+                                            IconButton(
+                                                onClick = { mediaItems.removeAt(idx); persistDraft() },
                                                 modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color.Red.copy(alpha = 0.55f))
-                                                    .clickable { processAndUploadAt(item.id) },
-                                                contentAlignment = Alignment.Center
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(3.dp)
+                                                    .size(22.dp)
+                                                    .background(Color.Black.copy(alpha = 0.6f), CircleShape)
                                             ) {
-                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                    Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = Color.White, modifier = Modifier.size(20.dp))
-                                                    Text("Retry", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(13.dp))
+                                            }
+                                            if (item.uploadState == "uploading") {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                                }
+                                            } else if (item.uploadState == "failed") {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(Color.Red.copy(alpha = 0.55f))
+                                                        .clickable { processAndUploadAt(item.id) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = Color.White, modifier = Modifier.size(18.dp))
+                                                        Text("Retry", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // External Video Link
-                        OutlinedTextField(
-                            value = videoUrl,
-                            onValueChange = { videoUrl = it; persistDraft() },
-                            label = { Text("Link to YouTube or Facebook video") },
-                            isError = !isValidVideoUrl,
-                            supportingText = if (!isValidVideoUrl) { { Text("Enter a valid YouTube or Facebook URL") } } else null,
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        // 3. Title (Dynamic * + Auto-suggest chip)
-                        Column(modifier = Modifier.bringIntoViewRequester(titleRequester)) {
-                            OutlinedTextField(
-                                value = title,
-                                onValueChange = { title = it; persistDraft() },
-                                label = { Text(if (titleRequired) "Title *" else "Title") },
-                                isError = attemptedSubmit && titleRequired && title.trim().isEmpty(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("ad_title_input")
-                            )
-                            if (suggestedTitle.isNotBlank() && title.trim() != suggestedTitle) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                AssistChip(
-                                    onClick = { title = suggestedTitle; persistDraft() },
-                                    label = { Text("Use suggested: $suggestedTitle", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                            if (!showVideoField) {
+                                TextButton(
+                                    onClick = { showVideoField = true },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add YouTube or Facebook video (optional)", fontSize = 12.sp)
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = videoUrl,
+                                    onValueChange = { videoUrl = it; persistDraft() },
+                                    label = { Text("YouTube or Facebook video link") },
+                                    leadingIcon = { Icon(Icons.Default.PlayCircleOutline, contentDescription = null) },
+                                    trailingIcon = {
+                                        IconButton(onClick = { videoUrl = ""; showVideoField = false; persistDraft() }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                                        }
+                                    },
+                                    isError = !isValidVideoUrl,
+                                    supportingText = if (!isValidVideoUrl) { { Text("Enter a valid YouTube or Facebook URL") } } else null,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
 
-                        // 4. Location* & Condition*
-                        SelectFieldRow(
-                            label = "Region / City *",
-                            selectedValue = location,
-                            onClick = { selectedCityPostAd = null; currentSubView = "city_picker" }
-                        )
-                        SelectFieldRow(
-                            label = "Condition *",
-                            selectedValue = condition,
-                            onClick = {
-                                selectorTitle = "Select Condition"
-                                selectorOptions = conditions
-                                selectorSelectedValue = condition
-                                selectorTargetKey = "condition"
-                                currentSubView = "option_picker"
-                            }
-                        )
-
-                        // 5. Dynamic Category Attributes (Required vs Optional)
-                        if (selectedCategoryId > 0 && activeSpecFields.isNotEmpty()) {
-                            HorizontalDivider()
-                            Text("Specifications", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            val requiredSpecs = activeSpecFields.take(4)
-                            val optionalSpecs = activeSpecFields.drop(4)
-
-                            @Composable
-                            fun renderSpec(field: com.example.model.SpecFieldSchema) {
-                                val currentVal = specValues[field.key] ?: ""
-                                when (field.type) {
-                                    SpecFieldType.SELECT -> SelectFieldRow(
-                                        label = field.label,
-                                        selectedValue = currentVal,
-                                        placeholder = "Select ${field.label.lowercase()}",
-                                        onClick = {
-                                            selectorTitle = field.label
-                                            selectorOptions = field.options
-                                            selectorSelectedValue = currentVal
-                                            selectorTargetKey = field.key
-                                            currentSubView = "option_picker"
-                                        }
+                        // SECTION 2: Item Details & Specifications
+                        PostAdSectionCard(
+                            icon = Icons.Default.Description,
+                            title = "Item Details",
+                            subtitle = "Clear title, condition, location & description build buyer trust"
+                        ) {
+                            Column(modifier = Modifier.bringIntoViewRequester(titleRequester)) {
+                                OutlinedTextField(
+                                    value = title,
+                                    onValueChange = { title = it; persistDraft() },
+                                    label = { Text(if (titleRequired) "Title *" else "Title (optional)") },
+                                    placeholder = { Text("e.g. MacBook Pro 14\" M3 16GB/512GB") },
+                                    isError = attemptedSubmit && titleRequired && title.trim().isEmpty(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("ad_title_input")
+                                )
+                                if (suggestedTitle.isNotBlank() && title.trim() != suggestedTitle) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    AssistChip(
+                                        onClick = { title = suggestedTitle; persistDraft() },
+                                        label = { Text("Use suggested: $suggestedTitle", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp)) }
                                     )
-                                    SpecFieldType.MULTI_SELECT -> {
-                                        val selectedSet = currentVal.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
-                                        Text(field.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            field.options.forEach { opt ->
-                                                val checked = selectedSet.contains(opt)
-                                                FilterChip(
-                                                    selected = checked,
-                                                    onClick = {
-                                                        if (checked) selectedSet.remove(opt) else selectedSet.add(opt)
-                                                        specValues[field.key] = selectedSet.joinToString(", ")
-                                                    },
-                                                    label = { Text(opt, fontSize = 12.sp) }
-                                                )
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Condition *", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(conditions) { cond ->
+                                        FilterChip(
+                                            selected = condition == cond,
+                                            onClick = { condition = cond; persistDraft() },
+                                            label = { Text(cond, fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            SelectFieldRow(
+                                label = "Region / City *",
+                                selectedValue = location,
+                                onClick = { selectedCityPostAd = null; currentSubView = "city_picker" }
+                            )
+
+                            if (selectedCategoryId > 0 && activeSpecFields.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Text("Category Specifications", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                val requiredSpecs = activeSpecFields.take(4)
+                                val optionalSpecs = activeSpecFields.drop(4)
+
+                                @Composable
+                                fun renderSpec(field: com.example.model.SpecFieldSchema) {
+                                    val currentVal = specValues[field.key] ?: ""
+                                    when (field.type) {
+                                        SpecFieldType.SELECT -> SelectFieldRow(
+                                            label = field.label,
+                                            selectedValue = currentVal,
+                                            placeholder = "Select ${field.label.lowercase()}",
+                                            onClick = {
+                                                selectorTitle = field.label
+                                                selectorOptions = field.options
+                                                selectorSelectedValue = currentVal
+                                                selectorTargetKey = field.key
+                                                currentSubView = "option_picker"
+                                            }
+                                        )
+                                        SpecFieldType.MULTI_SELECT -> {
+                                            val selectedSet = currentVal.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+                                            Text(field.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                field.options.forEach { opt ->
+                                                    val checked = selectedSet.contains(opt)
+                                                    FilterChip(
+                                                        selected = checked,
+                                                        onClick = {
+                                                            if (checked) selectedSet.remove(opt) else selectedSet.add(opt)
+                                                            specValues[field.key] = selectedSet.joinToString(", ")
+                                                        },
+                                                        label = { Text(opt, fontSize = 12.sp) }
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    SpecFieldType.BOOLEAN -> {
-                                        val checked = currentVal.equals("Yes", ignoreCase = true)
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text(field.label, fontWeight = FontWeight.SemiBold)
-                                            Switch(checked = checked, onCheckedChange = { specValues[field.key] = if (it) "Yes" else "No" })
+                                        SpecFieldType.BOOLEAN -> {
+                                            val checked = currentVal.equals("Yes", ignoreCase = true)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Text(field.label, fontWeight = FontWeight.SemiBold)
+                                                Switch(checked = checked, onCheckedChange = { specValues[field.key] = if (it) "Yes" else "No" })
+                                            }
                                         }
+                                        SpecFieldType.NUMBER -> OutlinedTextField(
+                                            value = currentVal,
+                                            onValueChange = { specValues[field.key] = it.filter { c -> c.isDigit() || c == '.' } },
+                                            label = { Text(field.label) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        SpecFieldType.TEXT -> OutlinedTextField(
+                                            value = currentVal,
+                                            onValueChange = { specValues[field.key] = it },
+                                            label = { Text(field.label) },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                     }
-                                    SpecFieldType.NUMBER -> OutlinedTextField(
-                                        value = currentVal,
-                                        onValueChange = { specValues[field.key] = it.filter { c -> c.isDigit() || c == '.' } },
-                                        label = { Text(field.label) },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    SpecFieldType.TEXT -> OutlinedTextField(
-                                        value = currentVal,
-                                        onValueChange = { specValues[field.key] = it },
-                                        label = { Text(field.label) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                }
+
+                                requiredSpecs.forEach { renderSpec(it) }
+                                if (optionalSpecs.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { showOptionalAttrs = !showOptionalAttrs },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (showOptionalAttrs) "Hide optional specifications" else "Show ${optionalSpecs.size} optional specifications")
+                                    }
+                                    if (showOptionalAttrs) {
+                                        optionalSpecs.forEach { renderSpec(it) }
+                                    }
                                 }
                             }
 
-                            requiredSpecs.forEach { renderSpec(it) }
-                            if (optionalSpecs.isNotEmpty()) {
-                                TextButton(onClick = { showOptionalAttrs = !showOptionalAttrs }) {
-                                    Text(if (showOptionalAttrs) "Hide optional details" else "Show ${optionalSpecs.size} more details (optional)")
-                                }
-                                if (showOptionalAttrs) {
-                                    optionalSpecs.forEach { renderSpec(it) }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider()
-
-                        // 6. Description* (0/850 counter)
-                        Box(modifier = Modifier.bringIntoViewRequester(descRequester)) {
-                            OutlinedTextField(
-                                value = description,
-                                onValueChange = { if (it.length <= 850) { description = it; persistDraft() } },
-                                label = { Text("Description *") },
-                                isError = attemptedSubmit && description.trim().isEmpty(),
-                                supportingText = {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        Text("${description.length} / 850", fontSize = 11.sp)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().height(130.dp).testTag("ad_description_input"),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                        }
-
-                        // 7. Price*, Tri-state Negotiation, Delivery
-                        Box(modifier = Modifier.bringIntoViewRequester(priceRequester)) {
-                            OutlinedTextField(
-                                value = price,
-                                onValueChange = { price = it.filter { c -> c.isDigit() || c == '.' }; persistDraft() },
-                                label = { Text("Price (ETB) *") },
-                                isError = attemptedSubmit && price.trim().isEmpty(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("ad_price_input")
-                            )
-                        }
-
-                        Text("Are you open to negotiation?", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("yes" to "Yes", "no" to "No", "not_sure" to "Not sure").forEach { (key, label) ->
-                                FilterChip(
-                                    selected = negotiableMode == key,
-                                    onClick = { negotiableMode = key; persistDraft() },
-                                    label = { Text(label) }
+                            Box(modifier = Modifier.bringIntoViewRequester(descRequester)) {
+                                OutlinedTextField(
+                                    value = description,
+                                    onValueChange = { if (it.length <= 850) { description = it; persistDraft() } },
+                                    label = { Text("Description *") },
+                                    placeholder = { Text("Include key features, flaws (if any), and accessories included...") },
+                                    isError = attemptedSubmit && description.trim().isEmpty(),
+                                    supportingText = {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            Text("${description.length} / 850", fontSize = 11.sp)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(126.dp).testTag("ad_description_input"),
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                             }
                         }
 
-                        SelectFieldRow(
-                            label = "Delivery",
-                            selectedValue = if (deliveryAvailable) deliveryNote.ifBlank { "Delivery available" } else "Pickup / Meet in person",
-                            onClick = { currentSubView = "delivery_picker" }
-                        )
+                        // SECTION 3: Pricing & Delivery
+                        PostAdSectionCard(
+                            icon = Icons.Default.Sell,
+                            title = "Pricing & Delivery",
+                            subtitle = "Set your asking price, negotiation preference & handoff"
+                        ) {
+                            Box(modifier = Modifier.bringIntoViewRequester(priceRequester)) {
+                                OutlinedTextField(
+                                    value = price,
+                                    onValueChange = { price = it.filter { c -> c.isDigit() || c == '.' }; persistDraft() },
+                                    label = { Text("Price (ETB) *") },
+                                    prefix = { Text("ETB ", fontWeight = FontWeight.Bold) },
+                                    isError = attemptedSubmit && price.trim().isEmpty(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("ad_price_input")
+                                )
+                            }
 
-                        HorizontalDivider()
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Open to negotiation?", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("yes" to "Yes", "no" to "Fixed Price", "not_sure" to "Not sure").forEach { (key, label) ->
+                                        FilterChip(
+                                            selected = negotiableMode == key,
+                                            onClick = { negotiableMode = key; persistDraft() },
+                                            label = { Text(label, fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                            }
 
-                        // 8. Seller Info (pre-filled, phone editable if missing)
-                        if (defaultSellerName.isNotBlank()) {
+                            SelectFieldRow(
+                                label = "Delivery",
+                                selectedValue = if (deliveryAvailable) deliveryNote.ifBlank { "Delivery available" } else "Pickup / Meet in person",
+                                onClick = { currentSubView = "delivery_picker" }
+                            )
+                        }
+
+                        // SECTION 4: Seller Contact & Promotion
+                        PostAdSectionCard(
+                            icon = Icons.Default.PersonOutline,
+                            title = "Contact & Visibility",
+                            subtitle = "How buyers reach you and optional listing boost"
+                        ) {
+                            if (defaultSellerName.isNotBlank()) {
+                                OutlinedTextField(
+                                    value = defaultSellerName,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Seller Name") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             OutlinedTextField(
-                                value = defaultSellerName,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Your Name") },
+                                value = contactPhone,
+                                onValueChange = { contactPhone = it.filter { c -> c.isDigit() || c == '+' }; persistDraft() },
+                                label = { Text("Phone number *") },
+                                placeholder = { Text("e.g. +251911000111") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                        }
-                        OutlinedTextField(
-                            value = contactPhone,
-                            onValueChange = { contactPhone = it.filter { c -> c.isDigit() || c == '+' }; persistDraft() },
-                            label = { Text("Phone number (digits only) *") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
 
-                        // 9. Promotion Selector (No promo / TOP 7d-30d / Boost Premium 28d)
-                        if (editingProduct == null) {
-                            Text("Promote your ad", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                // Free
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedPromoGroup = "free" },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selectedPromoGroup == "free") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (selectedPromoGroup == "free") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                                ) {
-                                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("No promo", fontWeight = FontWeight.Bold)
-                                        Text("Free", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                                // TOP Promo
-                                val topPrice = if (topDurationDays == 30) top30.priceEtb else top7.priceEtb
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedPromoGroup = "top" },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selectedPromoGroup == "top") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (selectedPromoGroup == "top") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                                ) {
-                                    Column(Modifier.padding(14.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("TOP promo", fontWeight = FontWeight.Bold)
-                                            Text("Br ${topPrice.toInt()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            if (editingProduct == null) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Text("Promote your listing", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().clickable { selectedPromoGroup = "free" },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selectedPromoGroup == "free") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else MaterialTheme.colorScheme.background,
+                                        border = BorderStroke(1.dp, if (selectedPromoGroup == "free") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    ) {
+                                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column {
+                                                Text("Standard Listing", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                                Text("Appears in regular search & feed", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text("Free", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                         }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf(7 to "7 days", 30 to "30 days").forEach { (d, lbl) ->
-                                                FilterChip(
-                                                    selected = selectedPromoGroup == "top" && topDurationDays == d,
-                                                    onClick = { selectedPromoGroup = "top"; topDurationDays = d },
-                                                    label = { Text(lbl, fontSize = 11.sp) }
-                                                )
+                                    }
+
+                                    val topPrice = if (topDurationDays == 30) top30.priceEtb else top7.priceEtb
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().clickable { selectedPromoGroup = "top" },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selectedPromoGroup == "top") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else MaterialTheme.colorScheme.background,
+                                        border = BorderStroke(1.dp, if (selectedPromoGroup == "top") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    ) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Column {
+                                                    Text("TOP Promo", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                                    Text("Pinned above standard ads", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Text("Br ${topPrice.toInt()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                listOf(7 to "7 days", 30 to "30 days").forEach { (d, lbl) ->
+                                                    FilterChip(
+                                                        selected = selectedPromoGroup == "top" && topDurationDays == d,
+                                                        onClick = { selectedPromoGroup = "top"; topDurationDays = d },
+                                                        label = { Text(lbl, fontSize = 11.sp) }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                // Boost Premium
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable { selectedPromoGroup = "boost_premium_28d" },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selectedPromoGroup == "boost_premium_28d") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (selectedPromoGroup == "boost_premium_28d") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                                ) {
-                                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Column {
-                                            Text("Boost Premium", fontWeight = FontWeight.Bold)
-                                            Text("1 month · Auto-bumps every 24h", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().clickable { selectedPromoGroup = "boost_premium_28d" },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selectedPromoGroup == "boost_premium_28d") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f) else MaterialTheme.colorScheme.background,
+                                        border = BorderStroke(1.dp, if (selectedPromoGroup == "boost_premium_28d") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    ) {
+                                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column {
+                                                Text("Boost Premium", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                                Text("28 days · Auto-bumps every 24h", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text("Br ${boostPrem.priceEtb.toInt()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                         }
-                                        Text("Br ${boostPrem.priceEtb.toInt()}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                             }
@@ -1270,22 +1453,7 @@ fun PostAdDialog(
                             }
                         }
 
-                        Button(
-                            onClick = { executeSubmit() },
-                            enabled = !isPublishing,
-                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("submit_ad_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            if (isPublishing) {
-                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Posting...", fontWeight = FontWeight.Bold)
-                            } else {
-                                Text(if (editingProduct != null) "Save changes" else "Post ad", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
             }
@@ -1312,5 +1480,59 @@ fun PostAdDialog(
                 }) { Text("Discard", color = MaterialTheme.colorScheme.error) }
             }
         )
+    }
+}
+
+@Composable
+private fun PostAdSectionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            content()
+        }
     }
 }

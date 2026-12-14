@@ -53,6 +53,7 @@ import com.example.ui.saved.SavedScreenContent
 import com.example.ui.search.AdvancedSearchScreen
 import com.example.ui.sell.PostAdDialog
 import com.example.ui.sell.PostAdSubmission
+import com.example.util.rememberIsOnline
 import com.example.ui.seller.SellerProfileScreen
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.delay
@@ -229,6 +230,7 @@ fun MarketplaceApp() {
 
             var refreshTrigger by remember { mutableStateOf(0) }
             var isSyncing by remember { mutableStateOf(false) }
+            val isOnline by rememberIsOnline()
 
             // Re-validate stored auth session on startup
             LaunchedEffect(Unit) {
@@ -251,9 +253,9 @@ fun MarketplaceApp() {
             }
 
             // Live Supabase Sync Loop (Categories, Public Products, Favorites, Chats, Notifications, Reviews)
-            LaunchedEffect(refreshTrigger, isLoggedIn) {
+            LaunchedEffect(refreshTrigger, isLoggedIn, isOnline) {
                 while (true) {
-                    if (NetworkManager.isSupabaseConfigured) {
+                    if (NetworkManager.isSupabaseConfigured && isOnline) {
                         isSyncing = true
                         if (remoteCategories.isEmpty()) {
                             val cats = MarketplaceRepository.fetchCategories()
@@ -299,6 +301,8 @@ fun MarketplaceApp() {
                                 sellerReviews.addAll(myReviews)
                             }
                         }
+                        isSyncing = false
+                    } else {
                         isSyncing = false
                     }
                     delay(12000)
@@ -366,13 +370,24 @@ fun MarketplaceApp() {
                         remoteCategories = remoteCategories,
                         notifications = notifications,
                         isSyncing = isSyncing,
+                        isOnline = isOnline,
                         chats = chats,
                         isLoggedIn = isLoggedIn,
                         userName = userName,
                         userEmail = userEmail,
                         userCity = userCity,
                         userProfile = userProfile,
-                        onSignInClick = { navController.navigate(LOGIN_ROUTE) },
+                        onSignInClick = {
+                            if (!NetworkManager.isDeviceOnline(context)) {
+                                Toast.makeText(
+                                    context,
+                                    "You're offline. Connect to the internet to sign in or create an account.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                navController.navigate(LOGIN_ROUTE)
+                            }
+                        },
                         onSignOutClick = {
                             onSignOut()
                             Toast.makeText(context, "Signed out.", Toast.LENGTH_SHORT).show()
@@ -463,7 +478,11 @@ fun MarketplaceApp() {
                                             }
                                         }
                                         .onFailure {
-                                            Toast.makeText(context, it.message ?: "Failed to send message", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(
+                                                context,
+                                                NetworkManager.toFriendlyMessage(it, "Could not send message. Please try again."),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                 }
                             }
@@ -533,7 +552,11 @@ fun MarketplaceApp() {
                                                 Toast.makeText(context, "Message sent! Check your Inbox.", Toast.LENGTH_SHORT).show()
                                             }
                                             .onFailure {
-                                                Toast.makeText(context, it.message ?: "Failed to start chat", Toast.LENGTH_LONG).show()
+                                                Toast.makeText(
+                                                    context,
+                                                    NetworkManager.toFriendlyMessage(it, "Could not start chat. Please try again."),
+                                                    Toast.LENGTH_LONG
+                                                ).show()
                                             }
                                     }
                                 }
@@ -654,6 +677,7 @@ fun MainContainerScreen(
     remoteCategories: List<RemoteCategory>,
     notifications: List<AppNotification>,
     isSyncing: Boolean,
+    isOnline: Boolean = true,
     chats: MutableList<ChatThread>,
     isLoggedIn: Boolean,
     userName: String,
@@ -715,7 +739,9 @@ fun MainContainerScreen(
                     unreadChatsCount = unreadChatsCount,
                     onTabSelected = { activeTab = it },
                     onPostAdClick = {
-                        if (isLoggedIn && NetworkManager.hasAuthenticatedSession) {
+                        if (!isOnline) {
+                            Toast.makeText(context, "You're offline. Connect to the internet to post a new ad.", Toast.LENGTH_LONG).show()
+                        } else if (isLoggedIn && NetworkManager.hasAuthenticatedSession) {
                             showPostAdDialog = true
                         } else {
                             showLoginRequiredDialog = true
@@ -736,6 +762,7 @@ fun MainContainerScreen(
                         remoteCategories = remoteCategories,
                         notifications = notifications,
                         isSyncing = isSyncing,
+                        isOnline = isOnline,
                         onMarkNotificationRead = onMarkNotificationRead,
                         onMarkAllNotificationsRead = onMarkAllNotificationsRead,
                         onFavoriteToggle = onFavoriteToggle,
@@ -807,7 +834,9 @@ fun MainContainerScreen(
                             sellerReviews = sellerReviews,
                             onAddReview = onAddReview,
                             onPostAdClick = {
-                                if (isLoggedIn && NetworkManager.hasAuthenticatedSession) {
+                                if (!isOnline) {
+                                    Toast.makeText(context, "You're offline. Connect to the internet to post a new ad.", Toast.LENGTH_LONG).show()
+                                } else if (isLoggedIn && NetworkManager.hasAuthenticatedSession) {
                                     showPostAdDialog = true
                                 } else {
                                     showLoginRequiredDialog = true

@@ -158,35 +158,45 @@ fun processAdImageUri(
     uri: Uri,
     minDimensionPx: Int = 480
 ): Result<ProcessedAdImage> {
+    var tempSourceFile: File? = null
     return try {
         val resolver = context.contentResolver
+        val dir = File(context.cacheDir, "ad_draft_media").apply { if (!exists()) mkdirs() }
+        tempSourceFile = File(dir, "src_${UUID.randomUUID().toString().take(8)}.tmp")
+        val inputStream = resolver.openInputStream(uri)
+            ?: return Result.failure(Exception("Could not open the selected photo. Please try another photo."))
+        inputStream.use { input ->
+            FileOutputStream(tempSourceFile).use { output ->
+                input.copyTo(output)
+            }
+        }
+        if (tempSourceFile.length() <= 0L) {
+            return Result.failure(Exception("The selected photo appears to be empty. Please choose another one."))
+        }
+
         val orientation = try {
-            resolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
+            ExifInterface(tempSourceFile.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
         } catch (_: Throwable) {
             ExifInterface.ORIENTATION_NORMAL
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return Result.failure(Exception("Could not open selected image."))
+        BitmapFactory.decodeFile(tempSourceFile.absolutePath, bounds)
 
         val rawW = bounds.outWidth
         val rawH = bounds.outHeight
         if (rawW <= 0 || rawH <= 0) {
-            return Result.failure(Exception("Invalid image file."))
+            return Result.failure(Exception("This file isn't a supported photo. Please pick a JPG, PNG, or WebP image."))
         }
         val rotated90 = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
             orientation == ExifInterface.ORIENTATION_ROTATE_270
         val effectiveW = if (rotated90) rawH else rawW
         val effectiveH = if (rotated90) rawW else rawH
         if (effectiveW < minDimensionPx && effectiveH < minDimensionPx) {
-            return Result.failure(Exception("Photo too small (${effectiveW}x${effectiveH}). Minimum ${minDimensionPx}px required."))
+            return Result.failure(Exception("Photo is too small (${effectiveW}x${effectiveH}). Minimum ${minDimensionPx}px is required."))
         }
 
         var inSampleSize = 1
@@ -199,9 +209,8 @@ fun processAdImageUri(
         }
 
         val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
-        val sampled = resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return Result.failure(Exception("Failed to decode image."))
+        val sampled = BitmapFactory.decodeFile(tempSourceFile.absolutePath, decodeOpts)
+            ?: return Result.failure(Exception("Could not read this photo. Please try another image."))
 
         val oriented = applyExifOrientation(sampled, orientation)
         val fullBmp = scaleBitmapMaxDim(oriented, 1080)
@@ -218,7 +227,6 @@ fun processAdImageUri(
         if (fullBmp !== oriented) oriented.recycle()
         fullBmp.recycle()
 
-        val dir = File(context.cacheDir, "ad_draft_media").apply { if (!exists()) mkdirs() }
         val token = UUID.randomUUID().toString().take(8)
         val thumbFile = File(dir, "${token}_thumb.webp")
         val fullFile = File(dir, "${token}_full.webp")
@@ -239,7 +247,9 @@ fun processAdImageUri(
         )
     } catch (e: Throwable) {
         android.util.Log.e("ImageUtils", "Error processing ad image", e)
-        Result.failure(Exception(e.message ?: "Image processing error"))
+        Result.failure(Exception("Could not process this photo. Please try a different image."))
+    } finally {
+        runCatching { tempSourceFile?.delete() }
     }
 }
 

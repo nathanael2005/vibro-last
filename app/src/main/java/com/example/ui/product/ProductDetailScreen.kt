@@ -357,7 +357,11 @@ fun ProductDetailScreen(
                                     onChangeStatus(product, nextStatus).onSuccess {
                                         Toast.makeText(context, "Listing marked as $nextStatus", Toast.LENGTH_SHORT).show()
                                     }.onFailure {
-                                        Toast.makeText(context, it.message ?: "Status update failed", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            NetworkManager.toFriendlyMessage(it, "Could not update listing status. Please try again."),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 }
                             },
@@ -644,7 +648,11 @@ fun ProductDetailScreen(
                                 Toast.makeText(context, "Listing deleted.", Toast.LENGTH_SHORT).show()
                                 onBackClick()
                             }.onFailure {
-                                Toast.makeText(context, it.message ?: "Failed to delete listing.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(
+                                    context,
+                                    NetworkManager.toFriendlyMessage(it, "Could not delete listing. Please try again."),
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         }
                     },
@@ -738,7 +746,11 @@ fun ProductDetailScreen(
                                 }
                                 .onFailure {
                                     submitting = false
-                                    Toast.makeText(context, it.message ?: "Boost request failed", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        context,
+                                        NetworkManager.toFriendlyMessage(it, "Could not submit boost request. Please try again."),
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
                         }
                     }
